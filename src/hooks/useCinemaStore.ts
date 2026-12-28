@@ -26,7 +26,7 @@ const STORAGE_KEYS = {
 };
 
 // Always English UI, default content priority: Hindi -> Bangla -> English -> Chinese
-// Launches straight into CinemaHub without blocking onboarding.
+// Launches straight into IPTV without blocking onboarding.
 const DEFAULT_PREFS: UserPreferences = {
   languageOrder: DEFAULT_LANGUAGE_ORDER,
   defaultSubtitleLang: 'en',

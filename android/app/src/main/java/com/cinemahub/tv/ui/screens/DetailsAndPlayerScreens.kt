@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -308,6 +309,7 @@ fun IptvPlayerScreen(
     step3Mode: String = "category",
     step4Mode: String = "all",
     controlsTimeoutSeconds: Int = 10,
+    stripNavMode: String = "instant",
     errorSkipSeconds: Int = 3,
     showSkipNowButton: Boolean = true,
     showStayHereButton: Boolean = true,
@@ -324,6 +326,7 @@ fun IptvPlayerScreen(
     val scope = rememberCoroutineScope()
     var currentChannel by remember(initialChannel.id) { mutableStateOf(initialChannel) }
     var downStep by remember { mutableIntStateOf(0) } // 0=hidden, 1=menu, 2..4=configured strips
+    var browseStripIdx by remember { mutableIntStateOf(0) }
     var syncPanelOpen by remember { mutableStateOf(false) }
     var syncStatusMsg by remember { mutableStateOf<String?>(null) }
     var syncStatusTick by remember { mutableIntStateOf(0) }
@@ -381,12 +384,12 @@ fun IptvPlayerScreen(
             } else {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        3_500,   // minBufferMs
-                        12_000,  // maxBufferMs (lean footprint for 2 GB RAM Android TV boxes)
-                        1_200,   // bufferForPlaybackMs
-                        2_200    // bufferForPlaybackAfterRebufferMs
+                        6_000,   // minBufferMs (light 6s ahead cushion)
+                        18_000,  // maxBufferMs (18s max, safe for 2 GB RAM TV boxes)
+                        1_200,   // bufferForPlaybackMs (fast initial start when smooth)
+                        4_000    // bufferForPlaybackAfterRebufferMs (extra 4s cushion after a stall)
                     )
-                    .setTargetBufferBytes(10 * 1024 * 1024)
+                    .setTargetBufferBytes(14 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             }
@@ -622,22 +625,28 @@ fun IptvPlayerScreen(
         else activeStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
     }
 
+    val isConfirmStripNav = stripNavMode == "confirm"
+    val cursorStripIdx = remember(isConfirmStripNav, browseStripIdx, activeStripIdx, activeStripChannels.size) {
+        val raw = if (isConfirmStripNav) browseStripIdx else activeStripIdx
+        raw.coerceIn(0, (activeStripChannels.size - 1).coerceAtLeast(0))
+    }
+
     // Centered sliding window (max 33 rendered cards), copied & deduplicated so LazyRow keys never collide
     val windowSize = STRIP_WINDOW_RADIUS * 2 + 1
-    val (windowStart, windowedStripChannels) = remember(activeStripChannels, activeStripIdx, activeMode) {
+    val (windowStart, windowedStripChannels) = remember(activeStripChannels, cursorStripIdx, activeMode) {
         val total = activeStripChannels.size
         if (total == 0) {
             0 to emptyList()
         } else if (total <= windowSize) {
             0 to activeStripChannels
         } else {
-            val safeIdx = activeStripIdx.coerceIn(0, total - 1)
+            val safeIdx = cursorStripIdx.coerceIn(0, total - 1)
             val start = (safeIdx - STRIP_WINDOW_RADIUS).coerceIn(0, total - windowSize)
             val end = (start + windowSize).coerceAtMost(total)
             start to activeStripChannels.subList(start, end).toList()
         }
     }
-    val localActiveIdx = (activeStripIdx - windowStart).coerceIn(0, (windowedStripChannels.size - 1).coerceAtLeast(0))
+    val localActiveIdx = (cursorStripIdx - windowStart).coerceIn(0, (windowedStripChannels.size - 1).coerceAtLeast(0))
 
     val activeAllIdx = remember(orderedByCategory, currentChannel.id) {
         orderedByCategory.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
@@ -1157,6 +1166,52 @@ fun IptvPlayerScreen(
 
     fun stepInActiveStrip(delta: Int) {
         val dir = if (delta < 0) -1 else 1
+        if (isConfirmStripNav) {
+            when (activeMode) {
+                "recent" -> {
+                    if (recentStripChannels.isEmpty()) return
+                    val nextIdx = browseStripIdx + delta
+                    if (nextIdx !in recentStripChannels.indices) return
+                    browseStripIdx = nextIdx
+                }
+                "category" -> {
+                    if (categoryChannels.isEmpty()) return
+                    val baseIdx = browseStripIdx.coerceIn(0, categoryChannels.lastIndex)
+                    if (delta < 0) {
+                        if (baseIdx <= 0) {
+                            if (categoryNames.size > 1) {
+                                val catPos = categoryNames.indexOf(stripCategory).coerceAtLeast(0)
+                                val prevCat = categoryNames[(catPos - 1 + categoryNames.size) % categoryNames.size]
+                                val prevList = groupedByCategory[prevCat].orEmpty()
+                                if (prevList.isNotEmpty()) {
+                                    stripCategory = prevCat
+                                    browseStripIdx = prevList.lastIndex
+                                }
+                            }
+                            return
+                        }
+                        browseStripIdx = baseIdx - 1
+                    } else {
+                        if (baseIdx + 1 <= categoryChannels.lastIndex) {
+                            browseStripIdx = baseIdx + 1
+                        } else if (categoryNames.size > 1) {
+                            val catPos = categoryNames.indexOf(stripCategory).coerceAtLeast(0)
+                            val nextCat = categoryNames[(catPos + 1) % categoryNames.size]
+                            val nextList = groupedByCategory[nextCat].orEmpty()
+                            if (nextList.isNotEmpty()) {
+                                stripCategory = nextCat
+                                browseStripIdx = 0
+                            }
+                        }
+                    }
+                }
+                "frequent", "favorite", "all" -> {
+                    if (activeStripChannels.size <= 1) return
+                    browseStripIdx = (browseStripIdx + delta + activeStripChannels.size) % activeStripChannels.size
+                }
+            }
+            return
+        }
         val anchor = zapTargetChannel ?: pendingChannel ?: currentChannel
         when (activeMode) {
             "recent" -> {
@@ -1348,8 +1403,23 @@ fun IptvPlayerScreen(
             transitionJob = null
             if (nextStep == downStep) return
             CrashDiagnostics.recordAction("Player step $downStep->$nextStep (${currentChannel.name})")
-            if (modeForStep(nextStep) == "category") {
+            val nextMode = modeForStep(nextStep)
+            if (nextMode == "category") {
                 stripCategory = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
+            }
+            if (nextStep >= 2) {
+                val initIdx = when (nextMode) {
+                    "recent" -> activeRecentIdx
+                    "frequent" -> frequentStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    "favorite" -> favoriteStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    "category" -> {
+                        val cat = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
+                        (groupedByCategory[cat] ?: emptyList()).indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    }
+                    "all" -> orderedByCategory.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    else -> 0
+                }
+                browseStripIdx = initIdx
             }
             if (downStep == 1 && nextStep != 1) {
                 syncPanelOpen = false
@@ -1631,7 +1701,38 @@ fun IptvPlayerScreen(
                                 }
                                 1 -> false
                                 else -> {
-                                    transitionStep(0)
+                                    if (isConfirmStripNav) {
+                                        val target = activeStripChannels.getOrNull(cursorStripIdx)
+                                        if (target != null && target.id != currentChannel.id) {
+                                            val dir = if (cursorStripIdx < activeStripIdx) -1 else 1
+                                            if (activeMode == "recent") {
+                                                sessionIdx = cursorStripIdx
+                                                switchToChannel(
+                                                    target,
+                                                    keepStep = downStep,
+                                                    showToastIfHidden = false,
+                                                    updateTapeFromJump = false,
+                                                    direction = dir,
+                                                    sourceMode = "recent",
+                                                    sourceCategory = stripCategory
+                                                )
+                                            } else {
+                                                switchToChannel(
+                                                    target,
+                                                    keepStep = downStep,
+                                                    showToastIfHidden = false,
+                                                    updateTapeFromJump = true,
+                                                    direction = dir,
+                                                    sourceMode = activeMode,
+                                                    sourceCategory = stripCategory
+                                                )
+                                            }
+                                        } else {
+                                            transitionStep(0)
+                                        }
+                                    } else {
+                                        transitionStep(0)
+                                    }
                                     true
                                 }
                             }
@@ -1685,30 +1786,31 @@ fun IptvPlayerScreen(
                 .focusProperties { canFocus = false }
         )
 
-        // Corner channel toast (also shows seamless preload status while keeping current channel live)
+        // Top-left corner card: shows channel info, same-channel buffering spinner (no arrow), or next-channel preload
         val loadingTarget = pendingChannel ?: zapTargetChannel
-        if ((zapToastVisible || loadingTarget != null) && downStep == 0 && playerError == null) {
-            val isPreloading = loadingTarget != null && loadingTarget.id != currentChannel.id
+        val isPreloadingNext = loadingTarget != null && loadingTarget.id != currentChannel.id
+        val isSameChannelBuffering = isBuffering && !isPreloadingNext
+        if ((zapToastVisible || isPreloadingNext || isSameChannelBuffering) && downStep == 0 && playerError == null) {
             PlayerZapToastOverlay(
-                channelName = if (isPreloading) loadingTarget!!.name else currentChannel.name,
-                subtitle = if (isPreloading) {
-                    "Loading next channel…"
-                } else {
-                    "$currentEffectiveCategory · ${inCategoryIdx + 1}/${currentCategoryChannels.size.coerceAtLeast(1)} · All ${activeAllIdx + 1}/${orderedByCategory.size}"
+                channelName = if (isPreloadingNext) loadingTarget!!.name else currentChannel.name,
+                subtitle = when {
+                    isPreloadingNext -> "Loading next channel…"
+                    isSameChannelBuffering -> "Buffering…"
+                    else -> "$currentEffectiveCategory · ${inCategoryIdx + 1}/${currentCategoryChannels.size.coerceAtLeast(1)} · All ${activeAllIdx + 1}/${orderedByCategory.size}"
                 },
                 accent = accent,
-                isLoading = isPreloading,
+                isLoading = isPreloadingNext || isSameChannelBuffering,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(24.dp)
             )
         }
 
-        // Lightweight directional buffering indicator (also displays next channel name while preloading seamlessly)
-        if ((isBuffering || (loadingTarget != null && loadingTarget.id != currentChannel.id)) && playerError == null) {
-            val targetName = loadingTarget?.takeIf { it.id != currentChannel.id }?.name ?: currentChannel.name
+        // Directional arrow overlay is shown ONLY when switching/preloading a different channel (never on same-channel buffering)
+        if (isPreloadingNext && playerError == null) {
             PlayerBufferingOverlay(
-                channelName = targetName,
+                channelName = loadingTarget!!.name,
+                logoUrl = loadingTarget.logoUrl,
                 switchDir = lastSwitchDir,
                 modifier = Modifier
                     .align(if (lastSwitchDir >= 0) Alignment.CenterEnd else Alignment.CenterStart)
@@ -1811,10 +1913,14 @@ fun IptvPlayerScreen(
                 "all" -> "All Channels · $currentEffectiveCategory (${inCategoryIdx + 1}/${currentCategoryChannels.size.coerceAtLeast(1)})"
                 else -> ""
             }
-            val stripMeta = when (activeMode) {
-                "recent" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← prev · → next"
-                "category" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
-                else -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← / → switch"
+            val stripMeta = if (isConfirmStripNav) {
+                "${cursorStripIdx + 1}/${activeStripChannels.size} · ← / → move · OK to play"
+            } else {
+                when (activeMode) {
+                    "recent" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← prev · → next"
+                    "category" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
+                    else -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← / → switch"
+                }
             }
 
             PlayerBottomOverlay(
@@ -1835,6 +1941,7 @@ fun IptvPlayerScreen(
                 windowedStripChannels = windowedStripChannels,
                 windowStart = windowStart,
                 activeStripIdx = activeStripIdx,
+                highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
                 activeStripLastIndex = activeStripChannels.lastIndex,
                 watchCounts = watchCounts,
                 favoriteIds = favoriteIds,
@@ -1891,6 +1998,7 @@ fun IptvPlayerScreen(
                 onHideChannel = { hideCurrentAndGoNext() },
                 onClose = onClose,
                 onSelectStripChannel = { ch, globalIdx ->
+                    browseStripIdx = globalIdx
                     val clickDir = if (globalIdx < activeStripIdx) -1 else 1
                     if (activeMode == "recent") {
                         sessionIdx = globalIdx
@@ -1982,40 +2090,76 @@ private fun PlayerZapToastOverlay(
 @Composable
 private fun PlayerBufferingOverlay(
     channelName: String,
+    logoUrl: String?,
     switchDir: Int,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val seedColor = remember(channelName) { Color(CatalogData.colorFor(channelName)) }
+    val logoRequest = remember(logoUrl, context) {
+        logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(96, 96)
+                .crossfade(false)
+                .build()
+        }
+    }
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
+                .widthIn(min = 128.dp, max = 164.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0x660A0A12))
+                .background(Color(0x990A0A12))
                 .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                LoadingCircleSpinner(size = 40.dp, color = Color.White, trackColor = Color.White.copy(alpha = 0.24f))
-                Text(
-                    text = if (switchDir >= 0) "→" else "←",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                LoadingCircleSpinner(size = 56.dp, color = Color.White, trackColor = Color.White.copy(alpha = 0.24f))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(seedColor.copy(alpha = 0.45f), Color(0xFF14141C))))
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (logoRequest != null && !logoFailed) {
+                        AsyncImage(
+                            model = logoRequest,
+                            contentDescription = channelName,
+                            contentScale = ContentScale.Fit,
+                            onError = { logoFailed = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = CatalogData.initialsFor(channelName),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
             Text(
                 text = channelName,
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Loading…",
+                text = if (switchDir >= 0) "Loading next… →" else "← Loading next…",
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 10.sp
+                fontSize = 10.5.sp,
+                maxLines = 1
             )
         }
     }
@@ -2121,6 +2265,7 @@ private fun PlayerBottomOverlay(
     windowedStripChannels: List<IptvChannel>,
     windowStart: Int,
     activeStripIdx: Int,
+    highlightedStripIdx: Int = -1,
     activeStripLastIndex: Int,
     watchCounts: Map<String, Int>,
     favoriteIds: Set<String>,
@@ -2202,6 +2347,7 @@ private fun PlayerBottomOverlay(
                     windowedStripChannels = windowedStripChannels,
                     windowStart = windowStart,
                     activeStripIdx = activeStripIdx,
+                    highlightedStripIdx = highlightedStripIdx,
                     activeStripLastIndex = activeStripLastIndex,
                     activeMode = activeMode,
                     currentChannelId = currentChannel.id,
@@ -2436,6 +2582,7 @@ private fun PlayerDynamicStripSection(
     windowedStripChannels: List<IptvChannel>,
     windowStart: Int,
     activeStripIdx: Int,
+    highlightedStripIdx: Int = -1,
     activeStripLastIndex: Int,
     activeMode: String,
     currentChannelId: String,
@@ -2461,26 +2608,29 @@ private fun PlayerDynamicStripSection(
         itemsIndexed(windowedStripChannels, key = { _, ch -> ch.id }) { localIdx, ch ->
             val globalIdx = windowStart + localIdx
             val isRunning = ch.id == currentChannelId
-            val badge = when (activeMode) {
-                "recent" -> if (isRunning) "PLAYING" else if (globalIdx < activeStripIdx) "LEFT" else "NEXT"
-                "frequent" -> {
+            val isHighlighted = highlightedStripIdx >= 0 && globalIdx == highlightedStripIdx
+            val badge = when {
+                isHighlighted && !isRunning -> "OK"
+                activeMode == "recent" -> if (isRunning) "PLAYING" else if (globalIdx < activeStripIdx) "LEFT" else "NEXT"
+                activeMode == "frequent" -> {
                     val cnt = watchCounts[ch.id] ?: 0
                     if (isRunning) "PLAYING" else if (cnt > 0) "${cnt}x" else null
                 }
-                "favorite" -> if (isRunning) "PLAYING" else if (favoriteIds.contains(ch.id)) "★ FAV" else null
-                "category" -> when {
+                activeMode == "favorite" -> if (isRunning) "PLAYING" else if (favoriteIds.contains(ch.id)) "★ FAV" else null
+                activeMode == "category" -> when {
                     isRunning -> "PLAYING"
                     globalIdx == 0 -> "FIRST"
                     globalIdx == activeStripLastIndex -> "LAST"
                     else -> null
                 }
-                "all" -> if (isRunning) "PLAYING" else CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
+                activeMode == "all" -> if (isRunning) "PLAYING" else CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
                 else -> null
             }
             val chEpg = remember(ch.id, epgMap) { CatalogData.findEpgSnapshot(ch, epgMap) }
             StripChannelCard(
                 channel = ch,
                 isRunning = isRunning,
+                isHighlighted = if (highlightedStripIdx >= 0) isHighlighted else isRunning,
                 badge = badge,
                 epg = chEpg,
                 accent = accent,
@@ -2645,6 +2795,7 @@ private fun StripHeader(
 private fun StripChannelCard(
     channel: IptvChannel,
     isRunning: Boolean,
+    isHighlighted: Boolean = isRunning,
     badge: String?,
     epg: EpgSnapshot?,
     accent: Color,
@@ -2674,8 +2825,12 @@ private fun StripChannelCard(
                 .clip(RoundedCornerShape(9.dp))
                 .background(Brush.radialGradient(listOf(seedColor.copy(alpha = 0.45f), Color(0xFF121218))))
                 .border(
-                    width = if (isRunning) 2.5.dp else 1.dp,
-                    color = if (isRunning) Color.White else Color.White.copy(alpha = 0.16f),
+                    width = if (isHighlighted) 2.5.dp else if (isRunning) 1.5.dp else 1.dp,
+                    color = when {
+                        isHighlighted -> Color.White
+                        isRunning -> accent
+                        else -> Color.White.copy(alpha = 0.16f)
+                    },
                     shape = RoundedCornerShape(9.dp)
                 )
         ) {
@@ -2737,9 +2892,9 @@ private fun StripChannelCard(
         }
         Text(
             text = channel.name,
-            color = if (isRunning) Color.White else CinemaText,
+            color = if (isHighlighted || isRunning) Color.White else CinemaText,
             fontSize = 11.sp,
-            fontWeight = if (isRunning) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (isHighlighted || isRunning) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp)

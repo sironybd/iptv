@@ -53,6 +53,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
     var playerStep3Mode by mutableStateOf("category")
     var playerStep4Mode by mutableStateOf("all")
     var playerControlsTimeoutSeconds by mutableIntStateOf(10)
+    var playerStripNavMode by mutableStateOf("instant")
     var showHomeFavorites by mutableStateOf(true)
     var showHomeFrequent by mutableStateOf(true)
     var showHomeRecent by mutableStateOf(true)
@@ -132,6 +133,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         playerStep3Mode = playerStep3Mode,
         playerStep4Mode = playerStep4Mode,
         playerControlsTimeoutSeconds = playerControlsTimeoutSeconds,
+        playerStripNavMode = playerStripNavMode,
         showHomeFavorites = showHomeFavorites,
         showHomeFrequent = showHomeFrequent,
         showHomeRecent = showHomeRecent,
@@ -182,6 +184,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         playerStep3Mode = n.playerStep3Mode
         playerStep4Mode = n.playerStep4Mode
         playerControlsTimeoutSeconds = n.playerControlsTimeoutSeconds
+        playerStripNavMode = n.playerStripNavMode
         showHomeFavorites = n.showHomeFavorites
         showHomeFrequent = n.showHomeFrequent
         showHomeRecent = n.showHomeRecent

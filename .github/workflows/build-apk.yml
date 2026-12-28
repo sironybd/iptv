@@ -82,8 +82,12 @@ jobs:
         working-directory: android
         shell: bash
         run: |
+          if [ ! -f "app/iptv-release.p12" ]; then
+            echo "Missing fixed signing keystore app/iptv-release.p12" >&2
+            exit 1
+          fi
           set +e
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log
+          gradle assembleRelease -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
           if [ "$EXIT_CODE" -ne 0 ]; then
@@ -97,30 +101,47 @@ jobs:
             exit "$EXIT_CODE"
           fi
 
-      - name: Prepare APK and release notes
+      - name: Prepare APK, version.json, and release notes
         shell: bash
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk IPTV-AndroidTV.apk
+          cp android/app/build/outputs/apk/release/app-release.apk IPTV-AndroidTV.apk
+          APK_BYTES=$(wc -c < IPTV-AndroidTV.apk | tr -d ' ')
+          cat > version.json <<EOF
+          {
+            "versionCode": ${{ steps.version.outputs.version_code }},
+            "versionName": "${{ steps.version.outputs.version_name }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/latest/IPTV-AndroidTV.apk",
+            "apkSizeBytes": ${APK_BYTES},
+            "packageId": "com.sirony.iptv",
+            "notes": "Signed with permanent fixed key so future updates install directly over the previous version."
+          }
+          EOF
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### IPTV Android TV APK Summary
           | Field | Value |
           | --- | --- |
           | Version | \`${{ steps.version.outputs.version_name }}\` (code \`${{ steps.version.outputs.version_code }}\`) |
-          | Package ID | \`com.cinemahub.tv.debug\` |
+          | Package ID | \`com.sirony.iptv\` |
+          | Signing | Fixed PKCS#12 keystore (\`iptv-release.p12\`) |
+          | Size | \`${APK_BYTES}\` bytes |
           EOF
           cat > release-notes.md <<EOF
           Installable **IPTV** Android TV APK built automatically from \`android/\` for **Xiaomi TV Box** and **Google TV**.
 
+          - **App name:** \`IPTV\`
           - **Version:** \`${{ steps.version.outputs.version_name }}\` (build \`${{ steps.version.outputs.version_code }}\`)
+          - **Package ID:** \`com.sirony.iptv\` (fixed signing key — future updates install directly in place)
           - **Direct download:** \`IPTV-AndroidTV.apk\`
-          - **Tip:** If an update shows a conflict warning on your TV, use **Export Data** in Settings, uninstall the older APK, install this version, and **Import Data**.
+          - **One-time move from older app:** Both apps can sit side-by-side. Export your backup from the old app, install this new **IPTV** app, restore your backup, confirm your channels work, then uninstall the old one. After that, use **Settings → Profile & Data → App Updates** to update right on your TV.
           EOF
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v6
         with:
           name: IPTV-AndroidTV-APK
-          path: IPTV-AndroidTV.apk
+          path: |
+            IPTV-AndroidTV.apk
+            version.json
 
       - name: Publish direct download APK to GitHub Release (latest)
         uses: softprops/action-gh-release@v3
@@ -128,6 +149,8 @@ jobs:
           tag_name: latest
           name: IPTV Android TV — Latest APK
           body_path: release-notes.md
-          files: IPTV-AndroidTV.apk
+          files: |
+            IPTV-AndroidTV.apk
+            version.json
           fail_on_unmatched_files: true
           prerelease: false

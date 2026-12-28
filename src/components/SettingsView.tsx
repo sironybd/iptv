@@ -15,6 +15,58 @@ import type {
   ScanMode,
 } from '../types/iptv';
 import { TvActionButton, TvFixedGridTile, TvTextField } from './TvControls';
+import { TvAppUpdatesCard } from './TvAppUpdatesCard';
+import {
+  BackupFileChooserDialog,
+  BackupFolderPickerDialog,
+  DEFAULT_BACKUP_FOLDERS,
+  FIXED_BACKUP_FILE_NAME,
+  type PreviewBackupFileEntry,
+  type PreviewBackupFolder,
+} from './TvBackupDialogs';
+
+const PREVIEW_BACKUP_FOLDER_KEY = 'iptv_preview_backup_folder_v1';
+const PREVIEW_BACKUP_FILES_KEY = 'iptv_preview_backup_files_v1';
+const PREVIEW_CUSTOM_SUBFOLDERS_KEY = 'iptv_preview_backup_subfolders_v1';
+
+function loadSavedFolder(): PreviewBackupFolder {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_BACKUP_FOLDER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PreviewBackupFolder;
+      if (parsed && parsed.path && parsed.label) return parsed;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return DEFAULT_BACKUP_FOLDERS[0];
+}
+
+function loadSavedBackupFiles(): PreviewBackupFileEntry[] {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_BACKUP_FILES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PreviewBackupFileEntry[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return [];
+}
+
+function loadSavedSubfolders(): PreviewBackupFolder[] {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_CUSTOM_SUBFOLDERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PreviewBackupFolder[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return [];
+}
 
 type IptvStore = ReturnType<typeof useIptvStore>;
 
@@ -132,7 +184,52 @@ export function SettingsView({
   const [settingsConfirmDeleteProfile, setSettingsConfirmDeleteProfile] = useState(false);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupFolder, setBackupFolder] = useState<PreviewBackupFolder>(() => loadSavedFolder());
+  const [customSubfolders, setCustomSubfolders] = useState<PreviewBackupFolder[]>(() =>
+    loadSavedSubfolders()
+  );
+  const [savedBackups, setSavedBackups] = useState<PreviewBackupFileEntry[]>(() =>
+    loadSavedBackupFiles()
+  );
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const persistFolder = (folder: PreviewBackupFolder) => {
+    setBackupFolder(folder);
+    try {
+      window.localStorage.setItem(PREVIEW_BACKUP_FOLDER_KEY, JSON.stringify(folder));
+    } catch {
+      // Ignore quota error
+    }
+  };
+
+  const persistBackups = (next: PreviewBackupFileEntry[]) => {
+    setSavedBackups(next);
+    try {
+      window.localStorage.setItem(PREVIEW_BACKUP_FILES_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota error
+    }
+  };
+
+  const applyRestoredJson = (text: string, sourceName: string) => {
+    const res = store.importBackupData(text, 'standard');
+    if (res.ok) {
+      setBackupError(null);
+      const parts = [
+        res.playlistCount > 0 ? `${res.playlistCount} playlist(s)` : '',
+        `${res.favCount} favorite(s)`,
+        `${res.hiddenCount} hidden`,
+        res.restoredSettings ? 'settings' : '',
+        res.restoredProfile2 ? '2nd profile' : '',
+      ].filter(Boolean);
+      setBackupMessage(`Restored ${sourceName}: ${parts.join(', ')}.`);
+    } else {
+      setBackupMessage(null);
+      setBackupError(res.error ?? 'Could not import backup file.');
+    }
+  };
 
   const disabledBrandSet = useMemo(
     () => new Set(store.disabledBrandGroups.map((k) => k.toLowerCase())),
@@ -773,6 +870,34 @@ export function SettingsView({
                   ))}
                 </div>
               </div>
+
+              <div className="space-y-1.5 border-t border-white/6 pt-2.5">
+                <p className="text-xs font-semibold text-[#b4b4be]">
+                  Step 2–4 Left / Right ·{' '}
+                  <span className="text-white">
+                    {store.playerStripNavMode === 'confirm'
+                      ? 'Move highlight, OK to load'
+                      : 'Auto-load on Left / Right'}
+                  </span>
+                </p>
+                <p className="text-[11.5px] text-[#9e9eaa]">
+                  Way 1 loads immediately on Left/Right. Way 2 moves the highlight across the strip without loading until you press OK.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <TvActionButton
+                    label="Way 1: Auto-load"
+                    primary={store.playerStripNavMode !== 'confirm'}
+                    compact
+                    onClick={() => store.setPlayerStripNavMode('instant')}
+                  />
+                  <TvActionButton
+                    label="Way 2: Move, then OK"
+                    primary={store.playerStripNavMode === 'confirm'}
+                    compact
+                    onClick={() => store.setPlayerStripNavMode('confirm')}
+                  />
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1047,38 +1172,80 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* Backup & Restore Full App Data */}
-          <section className="space-y-3.5 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+          {/* Backup & Restore Full App Data (matches APK Backup & Restore card) */}
+          <section className="space-y-3.5 rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5">
             <div>
               <h2 className="text-[15px] font-semibold text-[#f5f5f7]">Backup &amp; Restore Data</h2>
               <p className="mt-0.5 text-xs text-[#b4b4be]">
-                Save playlists, working channels, favorites, hidden list, settings, and 2nd profile data into one file (`iptv-data-backup-...`) for smooth recovery after reset.
+                Saves directly as <span className="font-semibold text-[#f5f5f7]">{FIXED_BACKUP_FILE_NAME}</span>{' '}
+                (overwrites previous backup to save space). Includes all main &amp; 2nd profile playlists,
+                full scan lists, favorites, hidden items, history, sync offsets, and settings.
               </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/9 bg-[#1d1d26] px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-semibold text-[#f5f5f7]">
+                  Save location: {backupFolder.label}
+                </p>
+                <p className="truncate text-[11px] text-[#b4b4be]">{backupFolder.path}</p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white ${
+                  backupFolder.survivesUninstall ? 'bg-[#15803d]' : 'bg-[#b45309]'
+                }`}
+              >
+                {backupFolder.survivesUninstall ? 'SAFE' : 'TEMP'}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3 border-y border-white/6 py-3 sm:grid-cols-4">
               <div>
-                <div className="text-[11px] font-medium text-[#9e9eaa]">Playlists</div>
-                <div className="mt-0.5 text-base font-semibold text-[#f5f5f7] tabular-nums">
+                <div className="text-[11px] font-medium text-[#9e9eaa]">Main Playlists</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
                   {store.playlists.length}
                 </div>
               </div>
               <div>
+                <div className="text-[11px] font-medium text-[#9e9eaa]">Scanned / Working</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
+                  {store.channels.length} / {store.workingChannels.length}
+                </div>
+              </div>
+              <div>
                 <div className="text-[11px] font-medium text-[#9e9eaa]">Favorites</div>
-                <div className="mt-0.5 text-base font-semibold text-[#f5f5f7] tabular-nums">
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
                   {store.favoriteChannels.length}
                 </div>
               </div>
               <div>
                 <div className="text-[11px] font-medium text-[#9e9eaa]">Hidden</div>
-                <div className="mt-0.5 text-base font-semibold text-[#f5f5f7] tabular-nums">
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
                   {store.hiddenChannels.length}
                 </div>
               </div>
               <div>
+                <div className="text-[11px] font-medium text-[#9e9eaa]">Main Channels</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
+                  {store.channels.length}
+                </div>
+              </div>
+              <div>
                 <div className="text-[11px] font-medium text-[#9e9eaa]">2nd Profile</div>
-                <div className="mt-0.5 text-base font-semibold text-[#f5f5f7] tabular-nums">
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7]">
                   {store.profile2Enabled ? store.profile2Name : 'Off'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-[#9e9eaa]">P2 Playlists</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
+                  {store.incPlaylists.length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-[#9e9eaa]">P2 Channels / Fav</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#f5f5f7] tabular-nums">
+                  {store.incChannels.length} / {store.incFavoriteChannels.length}
                 </div>
               </div>
             </div>
@@ -1094,21 +1261,8 @@ export function SettingsView({
                 if (!file) return;
                 try {
                   const text = await file.text();
-                  const res = store.importBackupData(text, 'standard');
-                  if (res.ok) {
-                    setBackupError(null);
-                    const parts = [
-                      res.playlistCount > 0 ? `${res.playlistCount} playlist(s)` : '',
-                      `${res.favCount} favorite(s)`,
-                      `${res.hiddenCount} hidden`,
-                      res.restoredSettings ? 'settings' : '',
-                      res.restoredProfile2 ? '2nd profile' : '',
-                    ].filter(Boolean);
-                    setBackupMessage(`Imported ${parts.join(', ')}.`);
-                  } else {
-                    setBackupMessage(null);
-                    setBackupError(res.error ?? 'Could not import backup file.');
-                  }
+                  applyRestoredJson(text, file.name);
+                  setRestoreDialogOpen(false);
                 } catch {
                   setBackupMessage(null);
                   setBackupError('Failed to read the selected backup file.');
@@ -1127,45 +1281,57 @@ export function SettingsView({
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
-                  a.download = `iptv-data-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.download = FIXED_BACKUP_FILE_NAME;
                   document.body.appendChild(a);
                   a.click();
                   document.body.removeChild(a);
                   URL.revokeObjectURL(url);
+
+                  const fixedEntry: PreviewBackupFileEntry = {
+                    id: `fixed_${backupFolder.id}`,
+                    name: FIXED_BACKUP_FILE_NAME,
+                    locationLabel: backupFolder.label,
+                    sizeBytes: blob.size,
+                    modifiedAt: Date.now(),
+                    survivesUninstall: backupFolder.survivesUninstall,
+                    json,
+                  };
+                  const others = savedBackups.filter((b) => b.name !== FIXED_BACKUP_FILE_NAME);
+                  persistBackups([fixedEntry, ...others]);
+
                   setBackupError(null);
                   setBackupMessage(
-                    `Exported ${store.playlists.length} playlist(s), ${store.favoriteChannels.length} favorite(s), ${store.hiddenChannels.length} hidden, settings${store.profile2Enabled ? `, and ${store.profile2Name}` : ''}.`
+                    `Saved ${FIXED_BACKUP_FILE_NAME} to ${backupFolder.label} (${store.playlists.length} playlist(s), ${store.favoriteChannels.length} favorite(s), ${store.hiddenChannels.length} hidden${store.profile2Enabled ? `, and ${store.profile2Name}` : ''}).`
                   );
                 }}
               />
               <TvActionButton
-                label="Import Data"
+                label="Choose Folder"
                 compact
-                onClick={() => backupInputRef.current?.click()}
+                onClick={() => setFolderDialogOpen(true)}
+              />
+              <TvActionButton
+                label="Restore Backup"
+                compact
+                onClick={() => setRestoreDialogOpen(true)}
               />
             </div>
 
-            {backupMessage && (
-              <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-300">
-                {backupMessage}
-              </p>
-            )}
-            {backupError && (
-              <p className="rounded-lg border border-[#e50914]/35 bg-[#e50914]/15 px-3 py-2 text-xs text-red-200">
-                {backupError}
-              </p>
-            )}
+            {backupMessage && <p className="text-xs text-[#4ade80]">{backupMessage}</p>}
+            {backupError && <p className="text-xs text-[#fca5a5]">{backupError}</p>}
           </section>
+
+          <TvAppUpdatesCard />
 
           {/* Utilities row: Refresh EPG & Restore Defaults */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <section className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <section className="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5">
               <div className="min-w-0 flex-1">
                 <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
                   Refresh program guide (EPG)
                 </h2>
                 <p className="mt-0.5 text-xs text-[#b4b4be]">
-                  Updates the running show and time range displayed on channel thumbnails.
+                  Updates the running show and time range displayed directly on channel thumbnails.
                 </p>
               </div>
               <TvActionButton
@@ -1175,7 +1341,7 @@ export function SettingsView({
               />
             </section>
 
-            <section className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <section className="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5">
               <div className="min-w-0 flex-1">
                 <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
                   Restore default 3 playlists
@@ -1192,21 +1358,40 @@ export function SettingsView({
             </section>
           </div>
 
+          {/* Crash Code & Diagnostics (matches APK HEALTHY card) */}
+          <section className="rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
+                  Crash Code &amp; Diagnostics
+                </h2>
+                <p className="mt-0.5 text-xs text-[#b4b4be]">
+                  No crashes recorded. If an unexpected exit ever happens on TV, the crash code and
+                  reason appear here.
+                </p>
+              </div>
+              <span className="shrink-0 rounded-md bg-[#14532d] px-2 py-1 text-[10.5px] font-bold uppercase text-white">
+                HEALTHY
+              </span>
+            </div>
+          </section>
+
           {/* Android TV App & About */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <section className="space-y-2.5 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5 lg:col-span-2">
+            <section className="space-y-2.5 rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5 lg:col-span-2">
               <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
                 Android TV App &amp; Source
               </h2>
               <p className="text-xs text-[#b4b4be]">
-                Play BDIX, LAN, and HTTP streams directly on the native Android TV ExoPlayer APK with Google TV voice search and D-pad remote control.
+                Play BDIX, LAN, and HTTP streams directly on the native Android TV ExoPlayer APK with
+                Google TV voice search and D-pad remote control.
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <a
                   href={APK_DOWNLOAD_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-bold text-white transition-all hover:scale-[1.03] hover:bg-[#f1f1f1] hover:text-[#0f0f0f]"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#e50914] px-4 py-2 text-xs font-bold text-white transition-all hover:scale-[1.03] hover:bg-[#f5f5f8] hover:text-[#0e0e12]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download IPTV APK
@@ -1214,7 +1399,7 @@ export function SettingsView({
                 <a
                   href="/api/export-android-project"
                   download="IPTV-AndroidTV-Project.zip"
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#24242c] px-3.5 py-2 text-xs font-medium text-[#e6e6ee] transition-all hover:scale-[1.03] hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f]"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-[#252530] px-4 py-2 text-xs font-medium text-[#eeeef5] transition-all hover:scale-[1.03] hover:bg-[#f5f5f8] hover:font-bold hover:text-[#0e0e12]"
                 >
                   <FolderArchive className="h-3.5 w-3.5" />
                   Download Source ZIP
@@ -1223,7 +1408,7 @@ export function SettingsView({
                   href={REPO_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#24242c] px-3.5 py-2 text-xs font-medium text-[#e6e6ee] transition-all hover:scale-[1.03] hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f]"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-[#252530] px-4 py-2 text-xs font-medium text-[#eeeef5] transition-all hover:scale-[1.03] hover:bg-[#f5f5f8] hover:font-bold hover:text-[#0e0e12]"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   GitHub Repo
@@ -1231,14 +1416,16 @@ export function SettingsView({
               </div>
             </section>
 
-            <section className="space-y-2 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <section className="space-y-2 rounded-2xl border border-white/8 bg-[#141419] p-4 sm:p-5">
               <h2 className="text-[15px] font-semibold text-[#f5f5f7]">About &amp; Developer</h2>
               <p className="text-xs text-[#b4b4be]">
+                IPTV v2.0.0 · <span className="font-medium text-[#d6d6e2]">com.sirony.iptv</span>
+                <br />
                 Credit: <span className="font-semibold text-[#f5f5f7]">Shahidul Islam</span>
               </p>
               <a
                 href="mailto:sirony15@gmail.com"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#24242c] px-3 py-2 text-xs font-medium text-[#f5f5f7] transition-all hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#252530] px-3.5 py-2 text-xs font-medium text-[#f5f5f7] transition-all hover:bg-[#f5f5f8] hover:font-bold hover:text-[#0e0e12]"
               >
                 <Mail className="h-3.5 w-3.5" />
                 sirony15@gmail.com
@@ -1246,6 +1433,59 @@ export function SettingsView({
             </section>
           </div>
         </div>
+      )}
+
+      {folderDialogOpen && (
+        <BackupFolderPickerDialog
+          currentFolder={backupFolder}
+          customSubfolders={customSubfolders}
+          onCreateBackupSubfolder={(parentPath, parentLabel) => {
+            const existing = customSubfolders.find(
+              (f) => f.path === `${parentPath}/IPTV-Backups`
+            );
+            if (existing) return existing;
+            const created: PreviewBackupFolder = {
+              id: `sub_${Date.now()}`,
+              label: `${parentLabel.replace(/\s*\(Default\)/, '')} / IPTV-Backups`,
+              path: `${parentPath}/IPTV-Backups`,
+              subtitle: 'Dedicated folder · Survives uninstall',
+              survivesUninstall: !parentPath.includes('/Android/data/'),
+              kind: 'directory',
+            };
+            const next = [...customSubfolders, created];
+            setCustomSubfolders(next);
+            try {
+              window.localStorage.setItem(PREVIEW_CUSTOM_SUBFOLDERS_KEY, JSON.stringify(next));
+            } catch {
+              // Ignore quota error
+            }
+            return created;
+          }}
+          onSelectFolder={(folder) => {
+            persistFolder(folder);
+            setFolderDialogOpen(false);
+            setBackupError(null);
+            setBackupMessage(`Backup folder set to ${folder.label}.`);
+          }}
+          onDismiss={() => setFolderDialogOpen(false)}
+        />
+      )}
+
+      {restoreDialogOpen && (
+        <BackupFileChooserDialog
+          files={savedBackups}
+          onRefresh={() => setSavedBackups(loadSavedBackupFiles())}
+          onBrowseLocalFile={() => backupInputRef.current?.click()}
+          onChooseFile={(entry) => {
+            if (entry.json) {
+              applyRestoredJson(entry.json, entry.name);
+              setRestoreDialogOpen(false);
+            } else {
+              backupInputRef.current?.click();
+            }
+          }}
+          onDismiss={() => setRestoreDialogOpen(false)}
+        />
       )}
     </div>
   );

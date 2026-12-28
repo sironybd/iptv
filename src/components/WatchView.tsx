@@ -3,7 +3,6 @@ import Hls from 'hls.js';
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
   Copy,
   ExternalLink,
   EyeOff,
@@ -31,9 +30,8 @@ import {
   getChannelInitials,
   getChannelUpcomingEpg,
   getDisplayCategory,
-  rankRelatedChannels,
 } from '../data/defaultPlaylists';
-import type { EpgMap, IptvChannel, PlayerStep2Mode, PlayerStepMode } from '../types/iptv';
+import type { EpgMap, IptvChannel, PlayerStep2Mode, PlayerStepMode, PlayerStripNavMode } from '../types/iptv';
 
 function stepModeTitle(mode: PlayerStepMode | 'menu'): string {
   switch (mode) {
@@ -65,6 +63,7 @@ interface WatchViewProps {
   step3Mode?: PlayerStepMode;
   step4Mode?: PlayerStepMode;
   controlsTimeoutSeconds?: number;
+  stripNavMode?: PlayerStripNavMode;
   errorSkipSeconds?: number;
   showSkipNowButton?: boolean;
   showStayHereButton?: boolean;
@@ -90,6 +89,7 @@ export function WatchView({
   step3Mode = 'category',
   step4Mode = 'all',
   controlsTimeoutSeconds = 10,
+  stripNavMode = 'instant',
   errorSkipSeconds = 3,
   showSkipNowButton = true,
   showStayHereButton = true,
@@ -155,13 +155,11 @@ export function WatchView({
   const [reloadNonce, setReloadNonce] = useState(0);
   // 0=fullscreen (clean), 1=menu only, 2=recent strip, 3=category strip, 4=all channels strip
   const [downStep, setDownStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [browseStripIdx, setBrowseStripIdx] = useState<number>(0);
   const [stripCategory, setStripCategory] = useState<string>(channel.category || 'General');
   const [zapToastVisible, setZapToastVisible] = useState(false);
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
-  const [relatedOpen, setRelatedOpen] = useState(true);
-  const [relatedLimit, setRelatedLimit] = useState(16);
-  const relatedShelfRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncStatusTimerRef = useRef<number | null>(null);
@@ -357,11 +355,6 @@ export function WatchView({
     [channel, epgMap, nowTick]
   );
 
-  const relatedItems = useMemo(
-    () => rankRelatedChannels(channel, queue),
-    [channel, queue]
-  );
-
   // Group channels contiguously by effective category (enabled Brand Groups + categories >10 channels, else "Other")
   const {
     groupedByCategory,
@@ -497,14 +490,20 @@ export function WatchView({
     return idx >= 0 ? idx : 0;
   }, [activeMode, activeRecentIdx, activeStripChannels, channel.id]);
 
+  const isConfirmStripNav = stripNavMode === 'confirm';
+  const cursorStripIdx = useMemo(() => {
+    const raw = isConfirmStripNav ? browseStripIdx : activeStripIdx;
+    return Math.max(0, Math.min(raw, Math.max(0, activeStripChannels.length - 1)));
+  }, [isConfirmStripNav, browseStripIdx, activeStripIdx, activeStripChannels.length]);
+
   // Centered sliding window (max 33 rendered items) so Favorites & All Channels open instantly
   const STRIP_WINDOW_RADIUS = 16;
   const STRIP_WINDOW_SIZE = STRIP_WINDOW_RADIUS * 2 + 1;
   const windowStart = useMemo(() => {
     const total = activeStripChannels.length;
     if (total <= STRIP_WINDOW_SIZE) return 0;
-    return Math.max(0, Math.min(activeStripIdx - STRIP_WINDOW_RADIUS, total - STRIP_WINDOW_SIZE));
-  }, [activeStripChannels.length, activeStripIdx, STRIP_WINDOW_SIZE]);
+    return Math.max(0, Math.min(cursorStripIdx - STRIP_WINDOW_RADIUS, total - STRIP_WINDOW_SIZE));
+  }, [activeStripChannels.length, cursorStripIdx, STRIP_WINDOW_SIZE]);
   const windowedStripChannels = useMemo(
     () => activeStripChannels.slice(windowStart, windowStart + STRIP_WINDOW_SIZE),
     [activeStripChannels, windowStart, STRIP_WINDOW_SIZE]
@@ -524,7 +523,6 @@ export function WatchView({
   useEffect(() => {
     const prevId = prevChannelIdRef.current;
     prevChannelIdRef.current = channel.id;
-    setRelatedLimit(16);
 
     const switchInfo = keepStepOnSwitchRef.current;
     keepStepOnSwitchRef.current = null;
@@ -581,17 +579,17 @@ export function WatchView({
     if (downStep >= 2) {
       const prev = prevScrollMetaRef.current;
       const modeChanged = prev.mode !== activeMode;
-      const jumpDist = prev.idx < 0 ? 999 : Math.abs(activeStripIdx - prev.idx);
+      const jumpDist = prev.idx < 0 ? 999 : Math.abs(cursorStripIdx - prev.idx);
       activeCardRef.current?.scrollIntoView({
         behavior: modeChanged || jumpDist > 2 ? 'auto' : 'smooth',
         inline: 'center',
         block: 'nearest',
       });
-      prevScrollMetaRef.current = { mode: activeMode, idx: activeStripIdx };
+      prevScrollMetaRef.current = { mode: activeMode, idx: cursorStripIdx };
     } else {
       prevScrollMetaRef.current = { mode: '', idx: -1 };
     }
-  }, [downStep, activeStripIdx, activeMode, stripCategory]);
+  }, [downStep, cursorStripIdx, activeMode, stripCategory]);
 
   const bumpControlsTimer = (forceShow = true, customMs?: number) => {
     if (forceShow) setDownStep((prev) => (prev === 0 ? 1 : prev));
@@ -675,8 +673,9 @@ export function WatchView({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        backBufferLength: 30,
-        maxBufferLength: 30,
+        backBufferLength: 12,
+        maxBufferLength: 18,
+        maxMaxBufferLength: 24,
       });
       setSlotHls(slot, hls);
       hls.loadSource(src);
@@ -1011,6 +1010,46 @@ export function WatchView({
 
   const stepInActiveStrip = (delta: number) => {
     const dir: -1 | 1 = delta < 0 ? -1 : 1;
+    if (isConfirmStripNav) {
+      if (activeMode === 'recent') {
+        if (recentStripChannels.length === 0) return;
+        const nextIdx = browseStripIdx + delta;
+        if (nextIdx < 0 || nextIdx >= recentStripChannels.length) return;
+        setBrowseStripIdx(nextIdx);
+      } else if (activeMode === 'category') {
+        if (categoryChannels.length === 0) return;
+        const base = Math.max(0, Math.min(browseStripIdx, categoryChannels.length - 1));
+        if (delta < 0) {
+          if (base <= 0) {
+            if (categoryNames.length > 1) {
+              const catPos = Math.max(0, categoryNames.indexOf(stripCategory));
+              const prevCat = categoryNames[(catPos - 1 + categoryNames.length) % categoryNames.length];
+              const prevList = groupedByCategory.get(prevCat) ?? [];
+              if (prevList.length > 0) {
+                setStripCategory(prevCat);
+                setBrowseStripIdx(prevList.length - 1);
+              }
+            }
+            return;
+          }
+          setBrowseStripIdx(base - 1);
+        } else if (base + 1 < categoryChannels.length) {
+          setBrowseStripIdx(base + 1);
+        } else if (categoryNames.length > 1) {
+          const catPos = Math.max(0, categoryNames.indexOf(stripCategory));
+          const nextCat = categoryNames[(catPos + 1) % categoryNames.length];
+          const nextList = groupedByCategory.get(nextCat) ?? [];
+          if (nextList.length > 0) {
+            setStripCategory(nextCat);
+            setBrowseStripIdx(0);
+          }
+        }
+      } else if (activeMode === 'frequent' || activeMode === 'favorite' || activeMode === 'all') {
+        if (activeStripChannels.length <= 1) return;
+        setBrowseStripIdx((browseStripIdx + delta + activeStripChannels.length) % activeStripChannels.length);
+      }
+      return;
+    }
     const anchor = pendingSwitch?.channel ?? channel;
     if (activeMode === 'recent') {
       const anchorIdx = recentStripChannels.findIndex((c) => c.id === anchor.id);
@@ -1202,6 +1241,22 @@ export function WatchView({
         } else {
           const pos = enabledSteps.indexOf(downStep);
           const next = pos > 0 ? enabledSteps[pos - 1] : 0;
+          if (next >= 2) {
+            const nextMode = modeForStep(next);
+            const initCat = getDisplayCategory(channel, categoryMap, brandByChannelId);
+            if (nextMode === 'category') setStripCategory(initCat);
+            const initIdx =
+              nextMode === 'recent'
+                ? activeRecentIdx
+                : nextMode === 'frequent'
+                ? Math.max(0, frequentStripChannels.findIndex((c) => c.id === channel.id))
+                : nextMode === 'favorite'
+                ? Math.max(0, favoriteStripChannels.findIndex((c) => c.id === channel.id))
+                : nextMode === 'category'
+                ? Math.max(0, (groupedByCategory.get(initCat) ?? []).findIndex((c) => c.id === channel.id))
+                : Math.max(0, orderedByCategory.findIndex((c) => c.id === channel.id));
+            setBrowseStripIdx(initIdx);
+          }
           setDownStep(next);
           setPendingSwitch((prev) => (prev ? { ...prev, step: next } : prev));
           if (next > 0) bumpControlsTimer(false);
@@ -1217,8 +1272,23 @@ export function WatchView({
           const pos = enabledSteps.indexOf(downStep);
           if (pos >= 0 && pos < enabledSteps.length - 1) {
             const next = enabledSteps[pos + 1];
-            if (modeForStep(next) === 'category') {
-              setStripCategory(getDisplayCategory(channel, categoryMap, brandByChannelId));
+            const nextMode = modeForStep(next);
+            const initCat = getDisplayCategory(channel, categoryMap, brandByChannelId);
+            if (nextMode === 'category') {
+              setStripCategory(initCat);
+            }
+            if (next >= 2) {
+              const initIdx =
+                nextMode === 'recent'
+                  ? activeRecentIdx
+                  : nextMode === 'frequent'
+                  ? Math.max(0, frequentStripChannels.findIndex((c) => c.id === channel.id))
+                  : nextMode === 'favorite'
+                  ? Math.max(0, favoriteStripChannels.findIndex((c) => c.id === channel.id))
+                  : nextMode === 'category'
+                  ? Math.max(0, (groupedByCategory.get(initCat) ?? []).findIndex((c) => c.id === channel.id))
+                  : Math.max(0, orderedByCategory.findIndex((c) => c.id === channel.id));
+              setBrowseStripIdx(initIdx);
             }
             setDownStep(next);
             setPendingSwitch((prev) => (prev ? { ...prev, step: next } : prev));
@@ -1239,6 +1309,31 @@ export function WatchView({
           bumpControlsTimer(false);
           stepInActiveStrip(1);
         }
+      } else if (e.key === 'Enter' && downStep >= 2 && isConfirmStripNav) {
+        e.preventDefault();
+        const target = activeStripChannels[cursorStripIdx];
+        if (target && target.id !== channel.id) {
+          const dir: -1 | 1 = cursorStripIdx < activeStripIdx ? -1 : 1;
+          bumpControlsTimer(false);
+          switchChannelKeepStep(
+            target,
+            downStep,
+            activeMode === 'recent',
+            dir,
+            activeMode === 'recent' ||
+              activeMode === 'frequent' ||
+              activeMode === 'favorite' ||
+              activeMode === 'category' ||
+              activeMode === 'all'
+              ? activeMode
+              : 'all',
+            activeMode === 'all'
+              ? getDisplayCategory(target, categoryMap, brandByChannelId)
+              : stripCategory
+          );
+        } else {
+          setDownStep(0);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1249,14 +1344,20 @@ export function WatchView({
     activeRecentIdx,
     activeStripChannels,
     activeStripIdx,
+    brandByChannelId,
+    browseStripIdx,
     categoryChannels,
+    categoryMap,
     categoryNames,
-    channel.category,
-    channel.id,
+    channel,
+    cursorStripIdx,
     downStep,
     enabledSteps,
     errorMsg,
+    favoriteStripChannels,
+    frequentStripChannels,
     groupedByCategory,
+    isConfirmStripNav,
     onBack,
     orderedByCategory,
     pendingSwitch,
@@ -1329,9 +1430,9 @@ export function WatchView({
         </p>
       </div>
 
-      {/* YouTube Watch two-column layout */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* Left: Player + Channel details + EPG */}
+      {/* Full-width TV player layout matching Android TV APK */}
+      <div className="w-full">
+        {/* Player + Channel details + EPG */}
         <div className="min-w-0">
           <div
             ref={playerBoxRef}
@@ -1409,11 +1510,11 @@ export function WatchView({
               />
             )}
 
-            {/* Center loading spinner only on initial load / no active channel */}
-            {buffering && !errorMsg && !pendingSwitch && (
-              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/55">
+            {/* Initial connect overlay before the channel starts rendering frames */}
+            {buffering && !hasPlayedOnceRef.current && !errorMsg && !pendingSwitch && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/40">
                 <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/25 border-t-white" />
-                <span className="text-xs font-medium text-white/80">Connecting to {channel.name}...</span>
+                <span className="text-xs font-medium text-white/85">Connecting to {channel.name}...</span>
               </div>
             )}
 
@@ -1425,16 +1526,43 @@ export function WatchView({
                 }`}
               >
                 {!pendingSwitch.error ? (
-                  <div className="flex flex-col items-center gap-2 rounded-2xl bg-black/35 px-4 py-3.5 text-center shadow-xl ring-1 ring-white/25 backdrop-blur-sm">
-                    <div className="relative flex h-11 w-11 items-center justify-center">
-                      <div className="h-11 w-11 animate-spin rounded-full border-[3px] border-white/25 border-t-white" />
-                      <span className="absolute text-xs font-bold text-white drop-shadow">
-                        {pendingSwitch.dir >= 0 ? '→' : '←'}
-                      </span>
+                  <div className="flex min-w-[132px] max-w-[168px] flex-col items-center gap-2 rounded-2xl bg-[#0a0a12]/60 px-4 py-3.5 text-center shadow-xl ring-1 ring-white/25 backdrop-blur-sm">
+                    <div className="relative flex h-14 w-14 items-center justify-center">
+                      <div className="absolute inset-0 animate-spin rounded-full border-[3px] border-white/25 border-t-white" />
+                      <div
+                        className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full p-1.5"
+                        style={{
+                          backgroundImage: `radial-gradient(circle, ${getChannelColor(pendingSwitch.channel.name)}73 0%, #14141c 88%)`,
+                        }}
+                      >
+                        {pendingSwitch.channel.logoUrl ? (
+                          <img
+                            src={pendingSwitch.channel.logoUrl}
+                            alt={pendingSwitch.channel.name}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-contain"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                              if (fallback) fallback.style.display = 'block';
+                            }}
+                          />
+                        ) : null}
+                        <span
+                          className="text-[11px] font-bold text-white drop-shadow"
+                          style={{ display: pendingSwitch.channel.logoUrl ? 'none' : 'block' }}
+                        >
+                          {getChannelInitials(pendingSwitch.channel.name)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="max-w-[140px]">
-                      <p className="truncate text-xs font-semibold text-white drop-shadow">{pendingSwitch.channel.name}</p>
-                      <p className="text-[10px] text-white/80 drop-shadow">Loading next...</p>
+                    <div className="w-full min-w-0">
+                      <p className="truncate text-[12.5px] font-semibold text-white drop-shadow">
+                        {pendingSwitch.channel.name}
+                      </p>
+                      <p className="text-[10.5px] text-white/85 drop-shadow">
+                        {pendingSwitch.dir >= 0 ? 'Loading next… →' : '← Loading next…'}
+                      </p>
                     </div>
                   </div>
                 ) : (
@@ -1622,19 +1750,40 @@ export function WatchView({
               </div>
             )}
 
-            {/* Minimal corner toast when zapping Left/Right in full screen (downStep === 0) */}
-            {zapToastVisible && downStep === 0 && !errorMsg && (
-              <div className="pointer-events-none absolute left-4 top-4 z-20 flex items-center gap-2.5 rounded-xl bg-black/80 px-3.5 py-2 ring-1 ring-white/15 backdrop-blur-sm">
-                <span className={`h-2 w-2 rounded-full ${accentClass}`} />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-white">{channel.name}</p>
-                  <p className="truncate text-[11px] text-[#b4b4be] tabular-nums">
-                    {currentEffectiveCategory} · {inCategoryIdx + 1}/{currentCategoryChannels.length} · All{' '}
-                    {activeAllIdx + 1}/{orderedByCategory.length}
-                  </p>
+            {/* Top-left corner card matching APK PlayerZapToastOverlay: same-channel buffering spinner (NO arrow), next-channel preload, or zap info */}
+            {(() => {
+              const isPreloadingNext = Boolean(pendingSwitch && !pendingSwitch.error);
+              const isSameChannelBuffering = buffering && hasPlayedOnceRef.current && !isPreloadingNext;
+              const showCornerCard =
+                (zapToastVisible || isPreloadingNext || isSameChannelBuffering) &&
+                downStep === 0 &&
+                !errorMsg;
+              if (!showCornerCard) return null;
+              const cardTitle = isPreloadingNext ? pendingSwitch!.channel.name : channel.name;
+              const cardSub = isPreloadingNext
+                ? 'Loading next channel…'
+                : isSameChannelBuffering
+                ? 'Buffering…'
+                : `${currentEffectiveCategory} · ${inCategoryIdx + 1}/${currentCategoryChannels.length} · All ${activeAllIdx + 1}/${orderedByCategory.length}`;
+              const showSpinner = isPreloadingNext || isSameChannelBuffering;
+              return (
+                <div className="pointer-events-none absolute left-6 top-6 z-20 flex items-center gap-[11px] rounded-[14px] border border-white/16 bg-[#0e0e14]/87 px-4 py-[11px] backdrop-blur-sm">
+                  {showSpinner ? (
+                    <span
+                      className={`h-[15px] w-[15px] shrink-0 animate-spin rounded-full border-2 border-white/22 ${
+                        incognito ? 'border-t-[#818cf8]' : 'border-t-[#e50914]'
+                      }`}
+                    />
+                  ) : (
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${accentClass}`} />
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-bold text-[#f5f5f7]">{cardTitle}</p>
+                    <p className="truncate text-[11px] text-[#b4b4be] tabular-nums">{cardSub}</p>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* 4-Step Bottom Overlay: 1=Menu | 2=Recent | 3=Category | 4=All Channels */}
             <div
@@ -1883,8 +2032,10 @@ export function WatchView({
                         : `All Channels · ${currentEffectiveCategory} (${inCategoryIdx + 1}/${currentCategoryChannels.length})`}
                     </span>
                     <span className="shrink-0 pl-2 text-[#b4b4be] tabular-nums">
-                      {activeStripIdx + 1}/{activeStripChannels.length} ·{' '}
-                      {activeMode === 'category'
+                      {cursorStripIdx + 1}/{activeStripChannels.length} ·{' '}
+                      {isConfirmStripNav
+                        ? '← / → move · OK to play'
+                        : activeMode === 'category'
                         ? categoryNames.length > 1
                           ? '← prev cat · → next cat'
                           : '← prev · → next'
@@ -1897,8 +2048,11 @@ export function WatchView({
                     {windowedStripChannels.map((item, localIdx) => {
                       const idx = windowStart + localIdx;
                       const isRunning = item.id === channel.id;
+                      const isHighlighted = isConfirmStripNav ? idx === cursorStripIdx : isRunning;
                       const badge =
-                        activeMode === 'recent'
+                        isConfirmStripNav && isHighlighted && !isRunning
+                          ? 'OK'
+                          : activeMode === 'recent'
                           ? isRunning
                             ? 'PLAYING'
                             : idx < activeStripIdx
@@ -1930,9 +2084,10 @@ export function WatchView({
                       return (
                         <button
                           key={`${activeMode}-${item.id}`}
-                          ref={isRunning ? activeCardRef : undefined}
+                          ref={isHighlighted ? activeCardRef : undefined}
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setBrowseStripIdx(idx);
                             switchChannelKeepStep(
                               item,
                               downStep,
@@ -1948,16 +2103,20 @@ export function WatchView({
                               activeMode === 'all'
                                 ? getDisplayCategory(item, categoryMap, brandByChannelId)
                                 : stripCategory
-                            )
-                          }
+                            );
+                          }}
                           className={`group/strip flex w-36 shrink-0 flex-col gap-1 text-left transition-all duration-200 ease-out focus:outline-none ${
-                            isRunning ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100 focus-visible:opacity-100'
+                            isHighlighted ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100 focus-visible:opacity-100'
                           }`}
                         >
                           <div
                             className={`relative flex h-16 w-full items-center justify-center overflow-hidden rounded-lg bg-[#141418] transition-all ${
-                              isRunning
+                              isHighlighted
                                 ? 'ring-2 ring-white'
+                                : isRunning
+                                ? incognito
+                                  ? 'ring-2 ring-[#818cf8]'
+                                  : 'ring-2 ring-[#e50914]'
                                 : 'ring-1 ring-white/15 group-hover/strip:ring-white/60 group-focus-visible/strip:ring-2 group-focus-visible/strip:ring-white'
                             }`}
                             style={{
@@ -2127,160 +2286,7 @@ export function WatchView({
               </div>
             </section>
           )}
-          {/* YouTube-style Press-Down Related Channels Shelf (Same name -> Same category -> More) */}
-          {relatedItems.length > 0 && (
-            <section ref={relatedShelfRef} className="mt-5">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRelatedOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-white hover:text-white/85"
-                >
-                  <ChevronDown className={`h-4 w-4 transition-transform ${relatedOpen ? '' : '-rotate-90'}`} />
-                  Related Channels
-                </button>
-                <span className="text-xs text-[#9b9ba8] tabular-nums">
-                  Press Down · Showing {Math.min(relatedLimit, relatedItems.length)} of {relatedItems.length}
-                </span>
-              </div>
-
-              {relatedOpen && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                    {relatedItems.slice(0, relatedLimit).map(({ channel: item, reason }) => {
-                      const itemEpg = getChannelEpgSnapshot(item, epgMap, nowTick);
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => switchChannelKeepStep(item, 0, false, 1)}
-                          className="group flex flex-col gap-1.5 text-left"
-                        >
-                          <div
-                            className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg bg-[#141418] ring-1 ring-white/8 transition group-hover:ring-white/30"
-                            style={{
-                              backgroundImage: `radial-gradient(circle, ${getChannelColor(item.name)}44 0%, #111115 80%)`,
-                            }}
-                          >
-                            {item.logoUrl ? (
-                              <img
-                                src={item.logoUrl}
-                                alt=""
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                className="max-h-[60%] max-w-[70%] object-contain"
-                              />
-                            ) : (
-                              <span className="font-display text-lg font-bold text-white/85">
-                                {getChannelInitials(item.name)}
-                              </span>
-                            )}
-                            <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-medium text-white/85">
-                              {reason}
-                            </span>
-                            {itemEpg && (
-                              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-1.5 pb-1 pt-3">
-                                <p className="truncate text-[9px] text-white">{itemEpg.now.title}</p>
-                                <div className="mt-0.5 h-[2px] w-full bg-white/25">
-                                  <div className={`h-full ${accentClass}`} style={{ width: `${itemEpg.progressPct}%` }} />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 px-0.5">
-                            <p className="truncate text-xs font-semibold text-white">{item.name}</p>
-                            <p className="truncate text-[11px] text-[#9b9ba8]">
-                              {item.category}
-                              {item.latencyMs !== null && item.status === 'working' && (
-                                <span className="tabular-nums"> · {item.latencyMs}ms</span>
-                              )}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {relatedItems.length > relatedLimit && (
-                    <div className="flex justify-center pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setRelatedLimit((n) => n + 12)}
-                        className="rounded-lg bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/16"
-                      >
-                        Load more ({relatedItems.length - relatedLimit} remaining)
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-          )}
         </div>
-
-        {/* Right: YouTube-style Up Next queue */}
-        <aside className="flex flex-col gap-2">
-          <div className="mb-1 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">Up next</h2>
-            <span className="text-xs text-[#9b9ba8] tabular-nums">{queue.length} channels</span>
-          </div>
-          <div className="flex max-h-[calc(100vh-140px)] flex-col gap-2 overflow-y-auto pr-1">
-            {queue.slice(0, 60).map((item) => {
-              const active = item.id === channel.id;
-              const itemEpg = getChannelEpgSnapshot(item, epgMap, nowTick);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => switchChannelKeepStep(item, 0, false, inferDirection(item))}
-                  className={`flex items-start gap-3 rounded-lg p-1.5 text-left transition-colors ${
-                    active ? 'bg-white/12 ring-1 ring-white/15' : 'hover:bg-white/6'
-                  }`}
-                >
-                  <div
-                    className="relative flex aspect-video w-32 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#141418]"
-                    style={{
-                      backgroundImage: `radial-gradient(circle, ${getChannelColor(item.name)}44 0%, #111115 80%)`,
-                    }}
-                  >
-                    {item.logoUrl ? (
-                      <img
-                        src={item.logoUrl}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="max-h-[65%] max-w-[75%] object-contain"
-                      />
-                    ) : (
-                      <span className="font-display text-xs font-bold text-white/85">
-                        {getChannelInitials(item.name)}
-                      </span>
-                    )}
-                    {itemEpg && (
-                      <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/20">
-                        <div className={`h-full ${accentClass}`} style={{ width: `${itemEpg.progressPct}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 py-0.5">
-                    <p className="line-clamp-2 text-[13px] font-medium leading-snug text-white">
-                      {item.name}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11.5px] text-[#9b9ba8]">
-                      {item.playlistName} · {item.category}
-                    </p>
-                    {itemEpg && (
-                      <p className="mt-0.5 truncate text-[11.5px] text-[#c8c8d2] tabular-nums">
-                        {itemEpg.now.title}
-                      </p>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
       </div>
     </div>
   );

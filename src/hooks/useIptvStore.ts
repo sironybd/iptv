@@ -50,6 +50,7 @@ const STORAGE = {
   playerStep3Mode: 'iptv_player_step3_mode_v1',
   playerStep4Mode: 'iptv_player_step4_mode_v1',
   playerControlsTimeoutSeconds: 'iptv_player_controls_timeout_sec_v1',
+  playerStripNavMode: 'iptv_player_strip_nav_mode_v1',
   showHomeFavorites: 'iptv_show_home_favorites_v1',
   showHomeFrequent: 'iptv_show_home_frequent_v1',
   showHomeRecent: 'iptv_show_home_recent_v1',
@@ -323,6 +324,13 @@ export function useIptvStore() {
   const setPlayerControlsTimeoutSeconds = useCallback((sec: number) => {
     const clean = [5, 8, 10, 15, 20, 30, 45, 60].includes(sec) ? sec : 10;
     setPlayerControlsTimeoutSecondsState(clean);
+  }, []);
+  const [playerStripNavMode, setPlayerStripNavModeState] = useState<'instant' | 'confirm'>(() => {
+    const saved = readJson<string>(STORAGE.playerStripNavMode, 'instant');
+    return saved === 'confirm' ? 'confirm' : 'instant';
+  });
+  const setPlayerStripNavMode = useCallback((mode: 'instant' | 'confirm') => {
+    setPlayerStripNavModeState(mode === 'confirm' ? 'confirm' : 'instant');
   }, []);
   const [showHomeFavorites, setShowHomeFavorites] = useState<boolean>(() =>
     readJson<boolean>(STORAGE.showHomeFavorites, true)
@@ -601,6 +609,10 @@ export function useIptvStore() {
   useEffect(
     () => writeJson(STORAGE.playerControlsTimeoutSeconds, playerControlsTimeoutSeconds),
     [playerControlsTimeoutSeconds]
+  );
+  useEffect(
+    () => writeJson(STORAGE.playerStripNavMode, playerStripNavMode),
+    [playerStripNavMode]
   );
   useEffect(() => writeJson(STORAGE.showHomeFavorites, showHomeFavorites), [showHomeFavorites]);
   useEffect(() => writeJson(STORAGE.showHomeFrequent, showHomeFrequent), [showHomeFrequent]);
@@ -1976,6 +1988,7 @@ export function useIptvStore() {
             playerStep3Mode,
             playerStep4Mode,
             playerControlsTimeoutSeconds,
+            playerStripNavMode,
             showHomeFavorites,
             showHomeFrequent,
             showHomeRecent,
@@ -2026,6 +2039,7 @@ export function useIptvStore() {
       lastScanAt,
       maxLatencyMs,
       playerControlsTimeoutSeconds,
+      playerStripNavMode,
       playerStep2Mode,
       playerStep3Mode,
       playerStep4Mode,
@@ -2409,6 +2423,9 @@ export function useIptvStore() {
           if (typeof rawSettings.playerControlsTimeoutSeconds === 'number') {
             setPlayerControlsTimeoutSeconds(rawSettings.playerControlsTimeoutSeconds);
           }
+          if (rawSettings.playerStripNavMode === 'instant' || rawSettings.playerStripNavMode === 'confirm') {
+            setPlayerStripNavMode(rawSettings.playerStripNavMode);
+          }
           if (typeof rawSettings.showHomeFavorites === 'boolean') {
             setShowHomeFavorites(rawSettings.showHomeFavorites);
           }
@@ -2566,6 +2583,8 @@ export function useIptvStore() {
     setPlayerStep4Mode,
     playerControlsTimeoutSeconds,
     setPlayerControlsTimeoutSeconds,
+    playerStripNavMode,
+    setPlayerStripNavMode,
     showHomeFavorites,
     setShowHomeFavorites,
     showHomeFrequent,

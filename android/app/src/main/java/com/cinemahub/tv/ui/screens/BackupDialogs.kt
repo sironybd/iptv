@@ -1,6 +1,7 @@
 package com.cinemahub.tv.ui.screens
 
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
 import com.cinemahub.tv.data.BackupFileEntry
@@ -74,31 +79,46 @@ fun BackupFolderPickerDialog(
     val firstItemFocus = remember { FocusRequester() }
 
     LaunchedEffect(browsingPath) {
-        kotlinx.coroutines.delay(70)
+        withFrameNanos { }
+        withFrameNanos { }
+        kotlinx.coroutines.delay(50)
         runCatching { firstItemFocus.requestFocus() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(75f)
-            .background(Color(0xC8050508))
-            .onPreviewKeyEvent { keyEvent ->
-                val native = keyEvent.nativeKeyEvent
-                if (native.action == KeyEvent.ACTION_DOWN && native.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (browsingPath != null) {
-                        browsingPath = null
-                        subfolders = emptyList()
-                        statusNotice = null
-                    } else {
-                        onDismiss()
-                    }
-                    return@onPreviewKeyEvent true
-                }
-                false
-            },
-        contentAlignment = Alignment.Center
+    val handleBack: () -> Unit = {
+        if (browsingPath != null) {
+            browsingPath = null
+            subfolders = emptyList()
+            statusNotice = null
+        } else {
+            onDismiss()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = handleBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
     ) {
+        BackHandler(enabled = true, onBack = handleBack)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xC8050508))
+                .focusGroup()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == KeyEvent.ACTION_DOWN && native.keyCode == KeyEvent.KEYCODE_BACK) {
+                        handleBack()
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                },
+            contentAlignment = Alignment.Center
+        ) {
         Column(
             modifier = Modifier
                 .width(680.dp)
@@ -280,6 +300,7 @@ fun BackupFolderPickerDialog(
             }
         }
     }
+    }
 }
 
 /**
@@ -297,25 +318,36 @@ fun BackupFileChooserDialog(
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(files.size) {
-        kotlinx.coroutines.delay(70)
+        withFrameNanos { }
+        withFrameNanos { }
+        kotlinx.coroutines.delay(50)
         runCatching { firstFocus.requestFocus() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(75f)
-            .background(Color(0xC8050508))
-            .onPreviewKeyEvent { keyEvent ->
-                val native = keyEvent.nativeKeyEvent
-                if (native.action == KeyEvent.ACTION_DOWN && native.keyCode == KeyEvent.KEYCODE_BACK) {
-                    onDismiss()
-                    return@onPreviewKeyEvent true
-                }
-                false
-            },
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
     ) {
+        BackHandler(enabled = true, onBack = onDismiss)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xC8050508))
+                .focusGroup()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == KeyEvent.ACTION_DOWN && native.keyCode == KeyEvent.KEYCODE_BACK) {
+                        onDismiss()
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                },
+            contentAlignment = Alignment.Center
+        ) {
         Column(
             modifier = Modifier
                 .width(700.dp)
@@ -357,7 +389,7 @@ fun BackupFileChooserDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Press Export Data first to save a backup in Downloads, or place an iptv-data-backup-*.json file in your TV Downloads folder or USB drive.",
+                        text = "Press Export Data first to save iptv-data-backup.json in Downloads, or place a backup .json file in your TV Downloads folder or USB drive.",
                         color = CinemaMuted,
                         fontSize = 12.sp
                     )
@@ -403,6 +435,7 @@ fun BackupFileChooserDialog(
                 )
             }
         }
+    }
     }
 }
 

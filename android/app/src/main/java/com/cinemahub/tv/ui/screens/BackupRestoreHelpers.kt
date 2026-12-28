@@ -40,6 +40,7 @@ internal data class BackupAppSnapshot(
     val playerStep3Mode: String,
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
+    val playerStripNavMode: String = "instant",
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -100,6 +101,7 @@ internal suspend fun exportFullAppBackup(
             playerStep3Mode = snapshot.playerStep3Mode,
             playerStep4Mode = snapshot.playerStep4Mode,
             playerControlsTimeoutSeconds = snapshot.playerControlsTimeoutSeconds,
+            playerStripNavMode = snapshot.playerStripNavMode,
             showHomeFavorites = snapshot.showHomeFavorites,
             showHomeFrequent = snapshot.showHomeFrequent,
             showHomeRecent = snapshot.showHomeRecent,
@@ -244,6 +246,7 @@ internal suspend fun restoreFullAppBackup(
     val nextStep3 = s?.playerStep3Mode?.takeIf { it in setOf("none", "recent", "frequent", "favorite", "category", "all") } ?: current.playerStep3Mode
     val nextStep4 = s?.playerStep4Mode?.takeIf { it in setOf("none", "recent", "frequent", "favorite", "category", "all") } ?: current.playerStep4Mode
     val nextTimeout = s?.playerControlsTimeoutSeconds?.takeIf { it in setOf(5, 8, 10, 15, 20, 30, 45, 60) } ?: current.playerControlsTimeoutSeconds
+    val nextStripNavMode = s?.playerStripNavMode?.takeIf { it == "instant" || it == "confirm" } ?: current.playerStripNavMode
     val nextShowFav = s?.showHomeFavorites ?: current.showHomeFavorites
     val nextShowFreq = s?.showHomeFrequent ?: current.showHomeFrequent
     val nextShowRec = s?.showHomeRecent ?: current.showHomeRecent
@@ -328,6 +331,7 @@ internal suspend fun restoreFullAppBackup(
         prefsRepo.savePlayerStep3Mode(nextStep3)
         prefsRepo.savePlayerStep4Mode(nextStep4)
         prefsRepo.savePlayerControlsTimeoutSeconds(nextTimeout)
+        prefsRepo.savePlayerStripNavMode(nextStripNavMode)
         prefsRepo.saveShowHomeFavorites(nextShowFav)
         prefsRepo.saveShowHomeFrequent(nextShowFreq)
         prefsRepo.saveShowHomeRecent(nextShowRec)
@@ -384,6 +388,7 @@ internal suspend fun restoreFullAppBackup(
         playerStep3Mode = nextStep3,
         playerStep4Mode = nextStep4,
         playerControlsTimeoutSeconds = nextTimeout,
+        playerStripNavMode = nextStripNavMode,
         showHomeFavorites = nextShowFav,
         showHomeFrequent = nextShowFreq,
         showHomeRecent = nextShowRec,

@@ -26,7 +26,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             Single International Mode · English Interface
           </p>
           <h1 className="mt-2 font-display text-4xl font-bold tracking-tight text-[#f5f5f7] sm:text-5xl text-balance">
-            CinemaHub for Xiaomi TV Box &amp; Android TV
+            IPTV for Xiaomi TV Box &amp; Android TV
           </h1>
           <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#b4b4be] sm:text-base">
             A fast, YouTube TV-inspired movie, series, and Live TV application. Every configured server is checked automatically on your network so you only see titles that actually play.
@@ -34,7 +34,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
           <div className="mt-6 flex flex-wrap gap-3">
             <a
-              href="https://github.com/sironybd/CinemaHubTV/releases/download/latest/CinemaHub-AndroidTV.apk"
+              href="https://github.com/sironybd/iptv/releases/download/latest/IPTV-AndroidTV.apk"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-[#e50914] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#c80812]"
@@ -52,7 +52,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </button>
             <a
               href="/api/export-android-project"
-              download="CinemaHub-AndroidTV-Project.zip"
+              download="IPTV-AndroidTV-Project.zip"
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-white/15 px-4 py-3 text-sm font-medium text-[#b4b4be] hover:text-white"
             >
               <ExternalLink className="h-4 w-4" />
@@ -145,7 +145,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           {
             icon: Gamepad2,
             title: 'Xiaomi TV Box Remote Safe',
-            desc: 'Full D-pad, OK, and Back support. Home, Netflix, Prime Video, YouTube, Apps, and Volume buttons remain untouched by CinemaHub.',
+            desc: 'Full D-pad, OK, and Back support. Home, Netflix, Prime Video, YouTube, Apps, and Volume buttons remain untouched by IPTV.',
           },
           {
             icon: ShieldCheck,

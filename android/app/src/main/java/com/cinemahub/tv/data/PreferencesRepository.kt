@@ -39,6 +39,7 @@ data class StartupData(
     val playerStep3Mode: String,
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
+    val playerStripNavMode: String = "instant",
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -91,6 +92,7 @@ data class FastBootData(
     val playerStep3Mode: String,
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
+    val playerStripNavMode: String = "instant",
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -143,6 +145,7 @@ data class FullBackupSettings(
     val playerStep3Mode: String?,
     val playerStep4Mode: String?,
     val playerControlsTimeoutSeconds: Int?,
+    val playerStripNavMode: String? = null,
     val showHomeFavorites: Boolean?,
     val showHomeFrequent: Boolean?,
     val showHomeRecent: Boolean?,
@@ -202,6 +205,7 @@ class PreferencesRepository(private val context: Context) {
         val playerStep3Mode = stringPreferencesKey("player_step3_mode")
         val playerStep4Mode = stringPreferencesKey("player_step4_mode")
         val playerControlsTimeoutSeconds = intPreferencesKey("player_controls_timeout_sec")
+        val playerStripNavMode = stringPreferencesKey("player_strip_nav_mode")
         val showHomeFavorites = booleanPreferencesKey("show_home_favorites")
         val showHomeFrequent = booleanPreferencesKey("show_home_frequent")
         val showHomeRecent = booleanPreferencesKey("show_home_recent")
@@ -349,6 +353,7 @@ class PreferencesRepository(private val context: Context) {
             val step4Val = prefs[Keys.playerStep4Mode]?.takeIf { it in validOptionalSteps } ?: "all"
             val rawTimeout = prefs[Keys.playerControlsTimeoutSeconds] ?: 10
             val timeoutVal = if (rawTimeout in setOf(5, 8, 10, 15, 20, 30, 45, 60)) rawTimeout else 10
+            val stripNavVal = prefs[Keys.playerStripNavMode]?.takeIf { it == "instant" || it == "confirm" } ?: "instant"
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -403,6 +408,7 @@ class PreferencesRepository(private val context: Context) {
                 playerStep3Mode = step3Val,
                 playerStep4Mode = step4Val,
                 playerControlsTimeoutSeconds = timeoutVal,
+                playerStripNavMode = stripNavVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -469,6 +475,7 @@ class PreferencesRepository(private val context: Context) {
             val step4Val = prefs[Keys.playerStep4Mode]?.takeIf { it in validOptionalSteps } ?: "all"
             val rawTimeout = prefs[Keys.playerControlsTimeoutSeconds] ?: 10
             val timeoutVal = if (rawTimeout in setOf(5, 8, 10, 15, 20, 30, 45, 60)) rawTimeout else 10
+            val stripNavVal = prefs[Keys.playerStripNavMode]?.takeIf { it == "instant" || it == "confirm" } ?: "instant"
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -526,6 +533,7 @@ class PreferencesRepository(private val context: Context) {
                 playerStep3Mode = step3Val,
                 playerStep4Mode = step4Val,
                 playerControlsTimeoutSeconds = timeoutVal,
+                playerStripNavMode = stripNavVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -637,6 +645,7 @@ class PreferencesRepository(private val context: Context) {
         playerStep3Mode: String,
         playerStep4Mode: String,
         playerControlsTimeoutSeconds: Int,
+        playerStripNavMode: String = "instant",
         showHomeFavorites: Boolean,
         showHomeFrequent: Boolean,
         showHomeRecent: Boolean,
@@ -702,6 +711,7 @@ class PreferencesRepository(private val context: Context) {
             put("playerStep3Mode", playerStep3Mode)
             put("playerStep4Mode", playerStep4Mode)
             put("playerControlsTimeoutSeconds", playerControlsTimeoutSeconds)
+            put("playerStripNavMode", playerStripNavMode)
             put("showHomeFavorites", showHomeFavorites)
             put("showHomeFrequent", showHomeFrequent)
             put("showHomeRecent", showHomeRecent)
@@ -816,6 +826,7 @@ class PreferencesRepository(private val context: Context) {
                 playerStep3Mode = if (sObj.has("playerStep3Mode")) sObj.optString("playerStep3Mode").ifBlank { null } else null,
                 playerStep4Mode = if (sObj.has("playerStep4Mode")) sObj.optString("playerStep4Mode").ifBlank { null } else null,
                 playerControlsTimeoutSeconds = if (sObj.has("playerControlsTimeoutSeconds")) sObj.optInt("playerControlsTimeoutSeconds", 10) else null,
+                playerStripNavMode = if (sObj.has("playerStripNavMode")) sObj.optString("playerStripNavMode").ifBlank { null } else null,
                 showHomeFavorites = if (sObj.has("showHomeFavorites")) sObj.optBoolean("showHomeFavorites", true) else null,
                 showHomeFrequent = if (sObj.has("showHomeFrequent")) sObj.optBoolean("showHomeFrequent", true) else null,
                 showHomeRecent = if (sObj.has("showHomeRecent")) sObj.optBoolean("showHomeRecent", true) else null,
@@ -969,6 +980,16 @@ class PreferencesRepository(private val context: Context) {
     suspend fun savePlayerControlsTimeoutSeconds(seconds: Int) {
         val clean = if (seconds in setOf(5, 8, 10, 15, 20, 30, 45, 60)) seconds else 10
         context.iptvDataStore.edit { it[Keys.playerControlsTimeoutSeconds] = clean }
+    }
+
+    suspend fun loadPlayerStripNavMode(): String {
+        val raw = safePrefsFlow().map { it[Keys.playerStripNavMode] }.first()
+        return if (raw == "confirm") "confirm" else "instant"
+    }
+
+    suspend fun savePlayerStripNavMode(mode: String) {
+        val clean = if (mode == "confirm") "confirm" else "instant"
+        context.iptvDataStore.edit { it[Keys.playerStripNavMode] = clean }
     }
 
     suspend fun loadShowHomeFavorites(): Boolean =

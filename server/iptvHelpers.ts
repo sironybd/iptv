@@ -50,7 +50,7 @@ const MAX_REDIRECTS = 4;
 const MAX_M3U_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_CHANNELS = 3000;
 const MAX_EPG_DOWNLOAD_BYTES = 45 * 1024 * 1024; // 45 MB cap for raw XMLTV
-const DEFAULT_UA = 'CinemaHub-IPTV/3.0';
+const DEFAULT_UA = 'IPTV/3.0';
 
 /**
  * Safely fetches an external HTTP(S) URL while validating the initial target

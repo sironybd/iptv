@@ -50,10 +50,10 @@ export const TvActionButton = forwardRef<HTMLButtonElement, TvActionButtonProps>
   const baseClass = primary
     ? `${accentBg} font-bold`
     : translucent
-    ? 'bg-white/10 text-[#f5f5f7] border-white/15 font-medium'
-    : 'bg-[#24242c] text-[#e6e6ee] border-white/10 font-medium';
+    ? 'bg-white/14 text-[#eeeef5] border-white/10 font-medium'
+    : 'bg-[#252530] text-[#eeeef5] border-white/10 font-medium';
 
-  const padClass = compact ? 'px-3 py-1.5 text-[11.5px]' : 'px-3.5 py-2 text-[12.5px]';
+  const padClass = compact ? 'px-3.5 py-[7px] text-[12px]' : 'px-[18px] py-[9px] text-[13px]';
 
   return (
     <button
@@ -65,7 +65,7 @@ export const TvActionButton = forwardRef<HTMLButtonElement, TvActionButtonProps>
       onClick={onClick}
       onFocus={onFocus}
       onBlur={onBlur}
-      className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.03] hover:border-white hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f] focus-visible:z-10 focus-visible:scale-[1.03] focus-visible:border-white focus-visible:bg-[#f1f1f1] focus-visible:font-bold focus-visible:text-[#0f0f0f] disabled:pointer-events-none disabled:opacity-50 ${padClass} ${baseClass} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.03] hover:border-white hover:bg-[#f5f5f8] hover:font-bold hover:text-[#0e0e12] focus-visible:z-10 focus-visible:scale-[1.03] focus-visible:border-white focus-visible:bg-[#f5f5f8] focus-visible:font-bold focus-visible:text-[#0e0e12] disabled:pointer-events-none disabled:opacity-50 ${padClass} ${baseClass} ${className}`}
     >
       {leadingIcon && <span className="shrink-0">{leadingIcon}</span>}
       <span>{label}</span>
@@ -97,7 +97,7 @@ export const TvFilterChip = forwardRef<HTMLButtonElement, TvFilterChipProps>(fun
       type="button"
       data-focus-key={dataFocusKey}
       onClick={onClick}
-      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3.5 py-[7px] text-xs outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.03] hover:border-white hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f] focus-visible:z-10 focus-visible:scale-[1.03] focus-visible:border-white focus-visible:bg-[#f1f1f1] focus-visible:font-bold focus-visible:text-[#0f0f0f] ${
+      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-3.5 py-[7px] text-xs outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.03] hover:border-white hover:bg-[#f5f5f8] hover:font-bold hover:text-[#0e0e12] focus-visible:z-10 focus-visible:scale-[1.03] focus-visible:border-white focus-visible:bg-[#f5f5f8] focus-visible:font-bold focus-visible:text-[#0e0e12] ${
         selected ? selectedClass : 'border-white/10 bg-[#212128] font-medium text-[#f5f5f7]'
       } ${className}`}
     >
@@ -128,7 +128,7 @@ export const TvFixedGridTile = forwardRef<HTMLButtonElement, TvFixedGridTileProp
       disabled={disabled}
       data-focus-key={dataFocusKey}
       onClick={onClick}
-      className={`group flex min-h-[54px] w-full items-center justify-between gap-2.5 rounded-lg border px-3.5 py-2.5 text-left outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.02] hover:border-white hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:z-10 focus-visible:scale-[1.02] focus-visible:border-white focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] disabled:pointer-events-none disabled:opacity-45 ${
+      className={`group flex min-h-[54px] w-full items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-left outline-none transition-all duration-150 ease-out hover:z-10 hover:scale-[1.02] hover:border-white hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:z-10 focus-visible:scale-[1.02] focus-visible:border-white focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] disabled:pointer-events-none disabled:opacity-45 ${
         active
           ? 'border-[#e50914]/70 bg-[#271619] text-white'
           : 'border-white/10 bg-[#1c1c23] text-[#d6d6e2]'

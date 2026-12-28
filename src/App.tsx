@@ -758,6 +758,7 @@ export default function App() {
           step3Mode={store.playerStep3Mode}
           step4Mode={store.playerStep4Mode}
           controlsTimeoutSeconds={store.playerControlsTimeoutSeconds}
+          stripNavMode={store.playerStripNavMode}
           errorSkipSeconds={store.errorSkipSeconds}
           showSkipNowButton={store.showSkipNowButton}
           showStayHereButton={store.showStayHereButton}
@@ -1489,8 +1490,8 @@ export default function App() {
                     if (item.id === 'home') setActiveSidebarFilter(null);
                     handleNavigate(item.id, true);
                   }}
-                  className={`group flex w-full shrink-0 items-center rounded-lg py-2 text-[13px] outline-none transition-colors duration-140 ${
-                    sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+                  className={`group flex w-full shrink-0 items-center rounded-full py-2 text-[13px] outline-none transition-colors duration-140 ${
+                    sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
                   } ${
                     selected
                       ? 'bg-[#23232b] font-bold text-white'
@@ -1535,8 +1536,8 @@ export default function App() {
                         });
                         handleNavigate('home', true);
                       }}
-                      className={`group flex w-full shrink-0 items-center rounded-lg py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
-                        sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+                      className={`group flex w-full shrink-0 items-center rounded-full py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
+                        sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
                       } ${
                         selected
                           ? 'bg-[#23232b] font-bold text-white'
@@ -1574,8 +1575,8 @@ export default function App() {
                           window.setTimeout(() => overflowPinnedFirstRef.current?.focus(), 30);
                         }
                       }}
-                      className={`group flex w-full shrink-0 items-center rounded-lg py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
-                        sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+                      className={`group flex w-full shrink-0 items-center rounded-full py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
+                        sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
                       } ${
                         sidebarMoreOpen
                           ? 'bg-[#23232b] font-bold text-white'
@@ -1617,7 +1618,7 @@ export default function App() {
                                 });
                                 handleNavigate('home', true);
                               }}
-                              className={`group flex w-full shrink-0 items-center justify-start gap-3 rounded-lg px-2.5 py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
+                              className={`group flex w-full shrink-0 items-center justify-start gap-3 rounded-full px-3 py-1.5 text-[12.5px] outline-none transition-colors duration-140 ${
                                 selected
                                   ? 'bg-[#23232b] font-bold text-white'
                                   : 'bg-transparent font-medium text-[#b4b4be]'
@@ -1659,8 +1660,8 @@ export default function App() {
                 title={store.profile2Name}
                 aria-label={store.profile2Name}
                 onClick={() => handleNavigate('incognito', true)}
-                className={`group flex w-full shrink-0 items-center rounded-lg py-2 text-[13px] outline-none transition-colors duration-140 ${
-                  sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+                className={`group flex w-full shrink-0 items-center rounded-full py-2 text-[13px] outline-none transition-colors duration-140 ${
+                  sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
                 } ${
                   nav === 'incognito'
                     ? 'bg-[#23232b] font-bold text-white'
@@ -1683,8 +1684,8 @@ export default function App() {
               title="Settings"
               aria-label="Settings"
               onClick={() => handleNavigate('settings', true)}
-              className={`group flex w-full shrink-0 items-center rounded-lg py-2 text-[13px] outline-none transition-colors duration-140 ${
-                sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+              className={`group flex w-full shrink-0 items-center rounded-full py-2 text-[13px] outline-none transition-colors duration-140 ${
+                sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
               } ${
                 nav === 'settings'
                   ? 'bg-[#23232b] font-bold text-white'
@@ -1709,8 +1710,8 @@ export default function App() {
                 rel="noreferrer"
                 title="Download Android TV APK"
                 aria-label="Download Android TV APK"
-                className={`flex w-full items-center rounded-lg py-2 text-[13px] font-medium text-[#b4b4be] outline-none transition-colors duration-140 hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:font-bold focus-visible:text-[#0f0f0f] ${
-                  sidebarExpanded ? 'justify-start gap-3 px-2.5' : 'justify-center px-0'
+                className={`flex w-full items-center rounded-full py-2 text-[13px] font-medium text-[#b4b4be] outline-none transition-colors duration-140 hover:bg-[#f1f1f1] hover:font-bold hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:font-bold focus-visible:text-[#0f0f0f] ${
+                  sidebarExpanded ? 'justify-start gap-3 px-3' : 'justify-center px-0'
                 }`}
               >
                 <Download className="h-[18px] w-[18px] shrink-0" />

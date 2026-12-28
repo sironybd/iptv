@@ -642,6 +642,7 @@ private fun CinemaHubPlayerRoute(
         step3Mode = state.playerStep3Mode,
         step4Mode = state.playerStep4Mode,
         controlsTimeoutSeconds = state.playerControlsTimeoutSeconds,
+        stripNavMode = state.playerStripNavMode,
         errorSkipSeconds = state.errorSkipSeconds,
         showSkipNowButton = state.showSkipNowButton,
         showStayHereButton = state.showStayHereButton,
@@ -1045,6 +1046,7 @@ private fun CinemaHubSettingsRoute(
         playerStep3Mode = state.playerStep3Mode,
         playerStep4Mode = state.playerStep4Mode,
         playerControlsTimeoutSeconds = state.playerControlsTimeoutSeconds,
+        playerStripNavMode = state.playerStripNavMode,
         showHomeFavorites = state.showHomeFavorites,
         showHomeFrequent = state.showHomeFrequent,
         showHomeRecent = state.showHomeRecent,
@@ -1112,6 +1114,11 @@ private fun CinemaHubSettingsRoute(
         onSelectPlayerControlsTimeoutSeconds = { sec ->
             state.playerControlsTimeoutSeconds = sec
             scope.launch { prefsRepo.savePlayerControlsTimeoutSeconds(sec) }
+        },
+        onSelectPlayerStripNavMode = { mode ->
+            val clean = if (mode == "confirm") "confirm" else "instant"
+            state.playerStripNavMode = clean
+            scope.launch { prefsRepo.savePlayerStripNavMode(clean) }
         },
         onToggleHomeFavorites = {
             val next = !state.showHomeFavorites

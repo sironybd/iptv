@@ -78,6 +78,8 @@ export type PlayerStep2Mode = 'recent' | 'frequent' | 'favorite';
 
 export type PlayerStepMode = 'none' | 'recent' | 'frequent' | 'favorite' | 'category' | 'all';
 
+export type PlayerStripNavMode = 'instant' | 'confirm';
+
 export type NavSection =
   | 'home'
   | 'favorites'

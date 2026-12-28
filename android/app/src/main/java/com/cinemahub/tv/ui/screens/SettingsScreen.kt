@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
+import com.cinemahub.tv.BuildConfig
 import com.cinemahub.tv.data.CatalogData
 import com.cinemahub.tv.data.CrashReport
 import com.cinemahub.tv.ui.theme.CinemaMuted
@@ -78,6 +79,7 @@ fun SettingsScreen(
     playerStep3Mode: String,
     playerStep4Mode: String,
     playerControlsTimeoutSeconds: Int = 10,
+    playerStripNavMode: String = "instant",
     showHomeFavorites: Boolean,
     showHomeFrequent: Boolean,
     showHomeRecent: Boolean,
@@ -121,6 +123,7 @@ fun SettingsScreen(
     onSelectPlayerStep3Mode: (String) -> Unit,
     onSelectPlayerStep4Mode: (String) -> Unit,
     onSelectPlayerControlsTimeoutSeconds: (Int) -> Unit = {},
+    onSelectPlayerStripNavMode: (String) -> Unit = {},
     onToggleHomeFavorites: () -> Unit,
     onToggleHomeFrequent: () -> Unit,
     onToggleHomeRecent: () -> Unit,
@@ -829,6 +832,38 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                SettingDivider()
+                Text(
+                    text = "Step 2–4 Left / Right · ${if (playerStripNavMode == "confirm") "Move highlight, OK to load" else "Auto-load on Left / Right"}",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Way 1 loads immediately on Left/Right. Way 2 moves the highlight across the strip without loading until you press OK.",
+                    color = Color(0xFF9E9EAA),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = "Way 1: Auto-load",
+                        primary = playerStripNavMode != "confirm",
+                        compact = true,
+                        onClick = { onSelectPlayerStripNavMode("instant") }
+                    )
+                    TvActionButton(
+                        label = "Way 2: Move, then OK",
+                        primary = playerStripNavMode == "confirm",
+                        compact = true,
+                        onClick = { onSelectPlayerStripNavMode("confirm") }
+                    )
+                }
             }
 
             SettingCard {
@@ -1255,6 +1290,8 @@ fun SettingsScreen(
                 }
             }
 
+            AppUpdatesCard()
+
             SettingRowCard(
                 title = "Refresh program guide (EPG)",
                 subtitle = "Updates the running show and time range displayed directly on channel thumbnails.",
@@ -1349,7 +1386,11 @@ fun SettingsScreen(
 
             SettingCard {
                 Text(text = "About & Developer", color = CinemaText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(text = "Credit: Shahidul Islam · Contact: sirony15@gmail.com", color = CinemaMuted, fontSize = 12.sp)
+                Text(
+                    text = "IPTV v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · Credit: Shahidul Islam · Contact: sirony15@gmail.com",
+                    color = CinemaMuted,
+                    fontSize = 12.sp
+                )
             }
         }
     }

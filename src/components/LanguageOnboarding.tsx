@@ -24,12 +24,12 @@ export const LanguageOnboarding: React.FC<LanguageOnboardingProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0a0c] p-6">
       <div className="w-full max-w-xl rounded-xl border border-white/10 bg-[#141418] p-8">
-        <p className="text-xs font-medium tracking-wide text-[#e50914]">CinemaHub Content Priority</p>
+        <p className="text-xs font-medium tracking-wide text-[#e50914]">IPTV Content Priority</p>
         <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#f5f5f7]">
           Adjust your preferred content languages
         </h1>
         <p className="mt-1.5 text-sm text-[#b4b4be]">
-          The CinemaHub app interface always stays in English. Rank content languages below using your remote.
+          The IPTV app interface always stays in English. Rank content languages below using your remote.
         </p>
 
         <div className="mt-6 space-y-2">

@@ -16,24 +16,36 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.cinemahub.tv"
+        applicationId = "com.sirony.iptv"
         minSdk = 23
         targetSdk = 34
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
     }
 
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("iptv-release.p12")
+            storeType = "PKCS12"
+            storePassword = System.getenv("IPTV_KEYSTORE_PASS") ?: "iptv-android-tv-2026"
+            keyAlias = System.getenv("IPTV_KEY_ALIAS") ?: "iptvkey"
+            keyPassword = System.getenv("IPTV_KEY_PASS") ?: "iptv-android-tv-2026"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            signingConfig = signingConfigs.getByName("fixed")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            // Way 2: use clean com.cinemahub.tv ID with the same fixed key
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
 
@@ -46,6 +58,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

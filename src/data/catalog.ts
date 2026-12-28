@@ -24,7 +24,7 @@ const STREAM_FOR_BLAZES = 'https://commondatastorage.googleapis.com/gtv-videos-b
 const STREAM_BIPBOP_HLS = 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8';
 
 // All servers are registered in the single unified International Mode.
-// CinemaHub automatically tests connectivity and displays ONLY items playable on the current network.
+// IPTV automatically tests connectivity and displays ONLY items playable on the current network.
 export const DEFAULT_SERVERS: ServerConfig[] = [
   {
     id: 'public-hls',

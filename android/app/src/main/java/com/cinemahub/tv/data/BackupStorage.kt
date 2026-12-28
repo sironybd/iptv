@@ -52,6 +52,7 @@ data class BackupWriteResult(
  */
 object BackupStorage {
     const val DEFAULT_FOLDER_ID = "ms_downloads"
+    const val FIXED_BACKUP_FILE_NAME = "iptv-data-backup.json"
     private const val BACKUP_PREFIX = "iptv-data-backup"
     private const val MAX_BACKUP_READ_BYTES = 25 * 1024 * 1024
 
@@ -104,10 +105,7 @@ object BackupStorage {
         }.getOrDefault(false)
     }
 
-    fun buildBackupFileName(): String {
-        val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
-        return "$BACKUP_PREFIX-$stamp.json"
-    }
+    fun buildBackupFileName(): String = FIXED_BACKUP_FILE_NAME
 
     fun findUsbDrives(): List<File> {
         val storageRoot = File("/storage")
@@ -297,7 +295,7 @@ object BackupStorage {
                     locationLabel = folder.label,
                     displayPath = "${folder.path}/$fileName",
                     survivesUninstall = true,
-                    message = "Saved $fileName to ${folder.label} (survives uninstall)."
+                    message = "Saved $fileName to ${folder.label} (replaces previous backup, survives uninstall)."
                 )
             }
         }
@@ -318,7 +316,7 @@ object BackupStorage {
                     locationLabel = folder.label,
                     displayPath = "${folder.path}/$fileName",
                     survivesUninstall = true,
-                    message = "Saved $fileName to ${folder.label} (survives uninstall)."
+                    message = "Saved $fileName to ${folder.label} (replaces previous backup, survives uninstall)."
                 )
             }
         }
@@ -344,9 +342,9 @@ object BackupStorage {
                 displayPath = written.absolutePath,
                 survivesUninstall = survives,
                 message = if (survives) {
-                    "Saved $fileName to ${folder.label} (survives uninstall)."
+                    "Saved $fileName to ${folder.label} (replaces previous backup, survives uninstall)."
                 } else {
-                    "Saved $fileName to App Private Storage (will be deleted if app is uninstalled)."
+                    "Saved $fileName to App Private Storage (replaces previous, deleted on uninstall)."
                 }
             )
         }
@@ -377,13 +375,52 @@ object BackupStorage {
         val normRel = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
         return runCatching {
             val resolver = context.contentResolver
+            val existingUris = ArrayList<Uri>()
+            runCatching {
+                val projection = arrayOf(MediaStore.MediaColumns._ID)
+                val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+                val args = arrayOf(fileName, normRel)
+                resolver.query(collection, projection, selection, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    while (cursor.moveToNext()) {
+                        existingUris.add(ContentUris.withAppendedId(collection, cursor.getLong(idCol)))
+                    }
+                }
+            }
+
+            // Try overwriting the existing fixed-name backup in place so no duplicate "(1)" files pile up
+            if (existingUris.isNotEmpty()) {
+                val primary = existingUris.first()
+                val overwrote = runCatching {
+                    resolver.openOutputStream(primary, "wt")?.use { stream ->
+                        stream.write(bytes)
+                        stream.flush()
+                    } ?: error("Null output stream")
+                }.isSuccess
+                if (overwrote) {
+                    val doneValues = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                    }
+                    runCatching { resolver.update(primary, doneValues, null, null) }
+                    for (dup in existingUris.drop(1)) {
+                        runCatching { resolver.delete(dup, null, null) }
+                    }
+                    return@runCatching true
+                }
+                // Remove stale un-writable duplicates only if permitted before inserting a clean replacement
+                for (old in existingUris) {
+                    runCatching { resolver.delete(old, null, null) }
+                }
+            }
+
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, normRel)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val uri = resolver.insert(collection, values) ?: return false
+            val uri = resolver.insert(collection, values) ?: return@runCatching false
             val wrote = runCatching {
                 resolver.openOutputStream(uri, "w")?.use { stream ->
                     stream.write(bytes)
@@ -473,9 +510,10 @@ object BackupStorage {
             .filter { it.name.contains("backup", ignoreCase = true) }
             .forEach(::addUnique)
 
-        // Prioritize iptv-data-backup*.json first, then newest modified date
+        // Prioritize fixed iptv-data-backup.json first, then older dated iptv-data-backup*.json, newest first
         return entries.sortedWith(
-            compareByDescending<BackupFileEntry> { it.name.startsWith(BACKUP_PREFIX, ignoreCase = true) }
+            compareByDescending<BackupFileEntry> { it.name.equals(FIXED_BACKUP_FILE_NAME, ignoreCase = true) }
+                .thenByDescending { it.name.startsWith(BACKUP_PREFIX, ignoreCase = true) }
                 .thenByDescending { it.modifiedAt }
         )
     }
