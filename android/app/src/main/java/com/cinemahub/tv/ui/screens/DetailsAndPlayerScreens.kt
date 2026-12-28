@@ -87,7 +87,9 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.cinemahub.tv.data.CatalogData
 import com.cinemahub.tv.data.CrashDiagnostics
 import com.cinemahub.tv.data.EpgProgram
@@ -100,8 +102,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
-private const val STRIP_WINDOW_RADIUS = 16
+private val StripCardShape = RoundedCornerShape(9.dp)
+private val StripBadgeShape = RoundedCornerShape(4.dp)
 
 private const val MAX_AUDIO_DELAY_RING_BYTES = 1_536_000 // ~1.5 MB hard cap for low-RAM TV boxes
 
@@ -354,6 +358,8 @@ fun IptvPlayerScreen(
     val errorRetryFocus = remember { FocusRequester() }
     var rootLostFocusTick by remember { mutableIntStateOf(0) }
     val stripRowState = rememberLazyListState()
+    var lastScrolledStripKey by remember { mutableStateOf("") }
+    var lastScrolledStripIdx by remember { mutableIntStateOf(-1) }
 
     val accent = if (incognito) IncognitoAccent else CinemaRed
     val epg = CatalogData.findEpgSnapshot(currentChannel, epgMap)
@@ -630,23 +636,6 @@ fun IptvPlayerScreen(
         val raw = if (isConfirmStripNav) browseStripIdx else activeStripIdx
         raw.coerceIn(0, (activeStripChannels.size - 1).coerceAtLeast(0))
     }
-
-    // Centered sliding window (max 33 rendered cards), copied & deduplicated so LazyRow keys never collide
-    val windowSize = STRIP_WINDOW_RADIUS * 2 + 1
-    val (windowStart, windowedStripChannels) = remember(activeStripChannels, cursorStripIdx, activeMode) {
-        val total = activeStripChannels.size
-        if (total == 0) {
-            0 to emptyList()
-        } else if (total <= windowSize) {
-            0 to activeStripChannels
-        } else {
-            val safeIdx = cursorStripIdx.coerceIn(0, total - 1)
-            val start = (safeIdx - STRIP_WINDOW_RADIUS).coerceIn(0, total - windowSize)
-            val end = (start + windowSize).coerceAtMost(total)
-            start to activeStripChannels.subList(start, end).toList()
-        }
-    }
-    val localActiveIdx = (cursorStripIdx - windowStart).coerceIn(0, (windowedStripChannels.size - 1).coerceAtLeast(0))
 
     val activeAllIdx = remember(orderedByCategory, currentChannel.id) {
         orderedByCategory.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
@@ -1479,12 +1468,26 @@ fun IptvPlayerScreen(
         }
     }
 
-    // Snap strip cleanly to the active channel without competing animations during rapid D-pad input
-    LaunchedEffect(downStep, activeMode, stripCategory, localActiveIdx, windowedStripChannels.size) {
-        if (downStep >= 2 && windowedStripChannels.isNotEmpty()) {
-            withFrameNanos { }
-            val scrollTarget = (localActiveIdx - 2).coerceIn(0, windowedStripChannels.lastIndex)
-            runCatching { stripRowState.scrollToItem(scrollTarget) }
+    // Keep highlighted card near the left-center slot with smooth animated glide on short steps
+    LaunchedEffect(downStep, activeMode, stripCategory, cursorStripIdx, activeStripChannels.size) {
+        if (downStep >= 2 && activeStripChannels.isNotEmpty()) {
+            val stripKey = "$downStep:$activeMode:$stripCategory"
+            val safeCursor = cursorStripIdx.coerceIn(0, activeStripChannels.lastIndex)
+            val scrollTarget = (safeCursor - 2).coerceIn(0, activeStripChannels.lastIndex)
+            val isSameStrip = lastScrolledStripKey == stripKey
+            val jumpDist = if (lastScrolledStripIdx >= 0) abs(safeCursor - lastScrolledStripIdx) else Int.MAX_VALUE
+            lastScrolledStripKey = stripKey
+            lastScrolledStripIdx = safeCursor
+            runCatching {
+                if (isSameStrip && jumpDist in 1..6) {
+                    stripRowState.animateScrollToItem(scrollTarget)
+                } else {
+                    stripRowState.scrollToItem(scrollTarget)
+                }
+            }
+        } else if (downStep < 2) {
+            lastScrolledStripKey = ""
+            lastScrolledStripIdx = -1
         }
     }
 
@@ -1938,8 +1941,7 @@ fun IptvPlayerScreen(
                 activeMode = activeMode,
                 stripTitle = stripTitle,
                 stripMeta = stripMeta,
-                windowedStripChannels = windowedStripChannels,
-                windowStart = windowStart,
+                stripChannels = activeStripChannels,
                 activeStripIdx = activeStripIdx,
                 highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
                 activeStripLastIndex = activeStripChannels.lastIndex,
@@ -2262,8 +2264,7 @@ private fun PlayerBottomOverlay(
     activeMode: String,
     stripTitle: String,
     stripMeta: String,
-    windowedStripChannels: List<IptvChannel>,
-    windowStart: Int,
+    stripChannels: List<IptvChannel>,
     activeStripIdx: Int,
     highlightedStripIdx: Int = -1,
     activeStripLastIndex: Int,
@@ -2344,8 +2345,7 @@ private fun PlayerBottomOverlay(
                 PlayerDynamicStripSection(
                     title = stripTitle,
                     meta = stripMeta,
-                    windowedStripChannels = windowedStripChannels,
-                    windowStart = windowStart,
+                    stripChannels = stripChannels,
                     activeStripIdx = activeStripIdx,
                     highlightedStripIdx = highlightedStripIdx,
                     activeStripLastIndex = activeStripLastIndex,
@@ -2579,8 +2579,7 @@ private fun PlayerStep1MenuBar(
 private fun PlayerDynamicStripSection(
     title: String,
     meta: String,
-    windowedStripChannels: List<IptvChannel>,
-    windowStart: Int,
+    stripChannels: List<IptvChannel>,
     activeStripIdx: Int,
     highlightedStripIdx: Int = -1,
     activeStripLastIndex: Int,
@@ -2605,8 +2604,11 @@ private fun PlayerDynamicStripSection(
             .fillMaxWidth()
             .focusProperties { canFocus = false }
     ) {
-        itemsIndexed(windowedStripChannels, key = { _, ch -> ch.id }) { localIdx, ch ->
-            val globalIdx = windowStart + localIdx
+        itemsIndexed(
+            items = stripChannels,
+            key = { _, ch -> ch.id },
+            contentType = { _, _ -> "strip_card" }
+        ) { globalIdx, ch ->
             val isRunning = ch.id == currentChannelId
             val isHighlighted = highlightedStripIdx >= 0 && globalIdx == highlightedStripIdx
             val badge = when {
@@ -2803,11 +2805,19 @@ private fun StripChannelCard(
 ) {
     val context = LocalContext.current
     val seedColor = remember(channel.name) { Color(CatalogData.colorFor(channel.name)) }
+    val cardBackground = remember(seedColor) {
+        Brush.radialGradient(listOf(seedColor.copy(alpha = 0.45f), Color(0xFF121218)))
+    }
     val logoRequest = remember(channel.logoUrl, context) {
         channel.logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
+                .memoryCacheKey(url)
+                .diskCacheKey(url)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(160, 90)
+                .precision(Precision.INEXACT)
                 .crossfade(false)
                 .build()
         }
@@ -2822,8 +2832,8 @@ private fun StripChannelCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(Brush.radialGradient(listOf(seedColor.copy(alpha = 0.45f), Color(0xFF121218))))
+                .clip(StripCardShape)
+                .background(cardBackground)
                 .border(
                     width = if (isHighlighted) 2.5.dp else if (isRunning) 1.5.dp else 1.dp,
                     color = when {
@@ -2831,7 +2841,7 @@ private fun StripChannelCard(
                         isRunning -> accent
                         else -> Color.White.copy(alpha = 0.16f)
                     },
-                    shape = RoundedCornerShape(9.dp)
+                    shape = StripCardShape
                 )
         ) {
             if (logoRequest != null) {
@@ -2859,7 +2869,7 @@ private fun StripChannelCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(StripBadgeShape)
                         .background(if (isRunning) accent else Color.Black.copy(alpha = 0.78f))
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {

@@ -108,7 +108,8 @@ export function WatchView({
   const slotHls0Ref = useRef<Hls | null>(null);
   const slotHls1Ref = useRef<Hls | null>(null);
   const playerBoxRef = useRef<HTMLDivElement | null>(null);
-  const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  const stripScrollRef = useRef<HTMLDivElement | null>(null);
+  const stripScrollRafRef = useRef<number | null>(null);
   const activeSlotRef = useRef<0 | 1>(0);
   const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
   const loadedChannelIdsRef = useRef<[string, string]>(['', '']);
@@ -496,7 +497,10 @@ export function WatchView({
     return Math.max(0, Math.min(raw, Math.max(0, activeStripChannels.length - 1)));
   }, [isConfirmStripNav, browseStripIdx, activeStripIdx, activeStripChannels.length]);
 
-  // Centered sliding window (max 33 rendered items) so Favorites & All Channels open instantly
+  // Fixed-stride virtual track (max 33 rendered items) so scroll coordinates never jump on huge lists
+  const STRIP_ITEM_WIDTH = 144;
+  const STRIP_ITEM_GAP = 10;
+  const STRIP_ITEM_STRIDE = STRIP_ITEM_WIDTH + STRIP_ITEM_GAP;
   const STRIP_WINDOW_RADIUS = 16;
   const STRIP_WINDOW_SIZE = STRIP_WINDOW_RADIUS * 2 + 1;
   const windowStart = useMemo(() => {
@@ -504,10 +508,13 @@ export function WatchView({
     if (total <= STRIP_WINDOW_SIZE) return 0;
     return Math.max(0, Math.min(cursorStripIdx - STRIP_WINDOW_RADIUS, total - STRIP_WINDOW_SIZE));
   }, [activeStripChannels.length, cursorStripIdx, STRIP_WINDOW_SIZE]);
+  const windowEnd = Math.min(activeStripChannels.length, windowStart + STRIP_WINDOW_SIZE);
   const windowedStripChannels = useMemo(
-    () => activeStripChannels.slice(windowStart, windowStart + STRIP_WINDOW_SIZE),
-    [activeStripChannels, windowStart, STRIP_WINDOW_SIZE]
+    () => activeStripChannels.slice(windowStart, windowEnd),
+    [activeStripChannels, windowStart, windowEnd]
   );
+  const stripLeftSpacerPx = windowStart * STRIP_ITEM_STRIDE;
+  const stripRightSpacerPx = Math.max(0, activeStripChannels.length - windowEnd) * STRIP_ITEM_STRIDE;
 
   const activeAllIdx = useMemo(() => {
     const idx = orderedByCategory.findIndex((c) => c.id === channel.id);
@@ -574,22 +581,62 @@ export function WatchView({
     }
   }, [channel.id, channel.category, categoryMap, brandByChannelId]);
 
-  const prevScrollMetaRef = useRef<{ mode: string; idx: number }>({ mode: '', idx: -1 });
+  const prevScrollMetaRef = useRef<{ key: string; idx: number }>({ key: '', idx: -1 });
   useEffect(() => {
-    if (downStep >= 2) {
-      const prev = prevScrollMetaRef.current;
-      const modeChanged = prev.mode !== activeMode;
-      const jumpDist = prev.idx < 0 ? 999 : Math.abs(cursorStripIdx - prev.idx);
-      activeCardRef.current?.scrollIntoView({
-        behavior: modeChanged || jumpDist > 2 ? 'auto' : 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
-      prevScrollMetaRef.current = { mode: activeMode, idx: cursorStripIdx };
-    } else {
-      prevScrollMetaRef.current = { mode: '', idx: -1 };
+    if (stripScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(stripScrollRafRef.current);
+      stripScrollRafRef.current = null;
     }
-  }, [downStep, cursorStripIdx, activeMode, stripCategory]);
+    if (downStep < 2) {
+      prevScrollMetaRef.current = { key: '', idx: -1 };
+      return;
+    }
+    const el = stripScrollRef.current;
+    if (!el || activeStripChannels.length === 0) return;
+
+    const stripKey = `${downStep}:${activeMode}:${stripCategory}`;
+    const prev = prevScrollMetaRef.current;
+    const isSameStrip = prev.key === stripKey;
+    const jumpDist = prev.idx < 0 ? Number.POSITIVE_INFINITY : Math.abs(cursorStripIdx - prev.idx);
+    prevScrollMetaRef.current = { key: stripKey, idx: cursorStripIdx };
+
+    // Keep highlighted card near the left-center slot (3rd card from left)
+    const rawTargetLeft = Math.max(0, cursorStripIdx - 2) * STRIP_ITEM_STRIDE;
+    const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const targetLeft = Math.min(rawTargetLeft, maxScrollLeft);
+
+    if (!isSameStrip || jumpDist > 6) {
+      el.scrollLeft = targetLeft;
+      return;
+    }
+
+    const startLeft = el.scrollLeft;
+    const delta = targetLeft - startLeft;
+    if (Math.abs(delta) < 1) {
+      el.scrollLeft = targetLeft;
+      return;
+    }
+
+    const durationMs = 180;
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.scrollLeft = startLeft + delta * eased;
+      if (t < 1) {
+        stripScrollRafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        stripScrollRafRef.current = null;
+      }
+    };
+    stripScrollRafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (stripScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(stripScrollRafRef.current);
+        stripScrollRafRef.current = null;
+      }
+    };
+  }, [downStep, cursorStripIdx, activeMode, stripCategory, activeStripChannels.length, STRIP_ITEM_STRIDE]);
 
   const bumpControlsTimer = (forceShow = true, customMs?: number) => {
     if (forceShow) setDownStep((prev) => (prev === 0 ? 1 : prev));
@@ -2044,115 +2091,122 @@ export function WatchView({
                         : '← / → switch'}
                     </span>
                   </div>
-                  <div className="flex gap-2.5 overflow-x-auto pb-1">
-                    {windowedStripChannels.map((item, localIdx) => {
-                      const idx = windowStart + localIdx;
-                      const isRunning = item.id === channel.id;
-                      const isHighlighted = isConfirmStripNav ? idx === cursorStripIdx : isRunning;
-                      const badge =
-                        isConfirmStripNav && isHighlighted && !isRunning
-                          ? 'OK'
-                          : activeMode === 'recent'
-                          ? isRunning
+                  <div ref={stripScrollRef} className="overflow-x-auto pb-1">
+                    <div
+                      className="flex w-max gap-2.5 py-1"
+                      style={{
+                        paddingLeft: `${4 + stripLeftSpacerPx}px`,
+                        paddingRight: `${4 + stripRightSpacerPx}px`,
+                      }}
+                    >
+                      {windowedStripChannels.map((item, localIdx) => {
+                        const idx = windowStart + localIdx;
+                        const isRunning = item.id === channel.id;
+                        const isHighlighted = isConfirmStripNav ? idx === cursorStripIdx : isRunning;
+                        const badge =
+                          isConfirmStripNav && isHighlighted && !isRunning
+                            ? 'OK'
+                            : activeMode === 'recent'
+                            ? isRunning
+                              ? 'PLAYING'
+                              : idx < activeStripIdx
+                              ? 'LEFT'
+                              : 'NEXT'
+                            : activeMode === 'frequent'
+                            ? isRunning
+                              ? 'PLAYING'
+                              : watchCounts[item.id]
+                              ? `${watchCounts[item.id]}x`
+                              : null
+                            : activeMode === 'favorite'
+                            ? isRunning
+                              ? 'PLAYING'
+                              : favorites.has(item.id)
+                              ? '★ FAV'
+                              : null
+                            : activeMode === 'category'
+                            ? isRunning
+                              ? 'PLAYING'
+                              : idx === 0
+                              ? 'FIRST'
+                              : idx === activeStripChannels.length - 1
+                              ? 'LAST'
+                              : null
+                            : isRunning
                             ? 'PLAYING'
-                            : idx < activeStripIdx
-                            ? 'LEFT'
-                            : 'NEXT'
-                          : activeMode === 'frequent'
-                          ? isRunning
-                            ? 'PLAYING'
-                            : watchCounts[item.id]
-                            ? `${watchCounts[item.id]}x`
-                            : null
-                          : activeMode === 'favorite'
-                          ? isRunning
-                            ? 'PLAYING'
-                            : favorites.has(item.id)
-                            ? '★ FAV'
-                            : null
-                          : activeMode === 'category'
-                          ? isRunning
-                            ? 'PLAYING'
-                            : idx === 0
-                            ? 'FIRST'
-                            : idx === activeStripChannels.length - 1
-                            ? 'LAST'
-                            : null
-                          : isRunning
-                          ? 'PLAYING'
-                          : getDisplayCategory(item, categoryMap, brandByChannelId);
-                      return (
-                        <button
-                          key={`${activeMode}-${item.id}`}
-                          ref={isHighlighted ? activeCardRef : undefined}
-                          type="button"
-                          onClick={() => {
-                            setBrowseStripIdx(idx);
-                            switchChannelKeepStep(
-                              item,
-                              downStep,
-                              activeMode === 'recent',
-                              idx < activeStripIdx ? -1 : 1,
-                              activeMode === 'recent' ||
-                                activeMode === 'frequent' ||
-                                activeMode === 'favorite' ||
-                                activeMode === 'category' ||
+                            : getDisplayCategory(item, categoryMap, brandByChannelId);
+                        return (
+                          <button
+                            key={`${activeMode}-${item.id}`}
+                            type="button"
+                            onClick={() => {
+                              setBrowseStripIdx(idx);
+                              switchChannelKeepStep(
+                                item,
+                                downStep,
+                                activeMode === 'recent',
+                                idx < activeStripIdx ? -1 : 1,
+                                activeMode === 'recent' ||
+                                  activeMode === 'frequent' ||
+                                  activeMode === 'favorite' ||
+                                  activeMode === 'category' ||
+                                  activeMode === 'all'
+                                  ? activeMode
+                                  : 'all',
                                 activeMode === 'all'
-                                ? activeMode
-                                : 'all',
-                              activeMode === 'all'
-                                ? getDisplayCategory(item, categoryMap, brandByChannelId)
-                                : stripCategory
-                            );
-                          }}
-                          className={`group/strip flex w-36 shrink-0 flex-col gap-1 text-left transition-all duration-200 ease-out focus:outline-none ${
-                            isHighlighted ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100 focus-visible:opacity-100'
-                          }`}
-                        >
-                          <div
-                            className={`relative flex h-16 w-full items-center justify-center overflow-hidden rounded-lg bg-[#141418] transition-all ${
-                              isHighlighted
-                                ? 'ring-2 ring-white'
-                                : isRunning
-                                ? incognito
-                                  ? 'ring-2 ring-[#818cf8]'
-                                  : 'ring-2 ring-[#e50914]'
-                                : 'ring-1 ring-white/15 group-hover/strip:ring-white/60 group-focus-visible/strip:ring-2 group-focus-visible/strip:ring-white'
-                            }`}
-                            style={{
-                              backgroundImage: `radial-gradient(circle, ${getChannelColor(item.name)}44 0%, #111115 80%)`,
+                                  ? getDisplayCategory(item, categoryMap, brandByChannelId)
+                                  : stripCategory
+                              );
                             }}
+                            className={`group/strip flex w-36 shrink-0 flex-col gap-1 text-left transition-transform duration-150 ease-out will-change-transform focus:outline-none ${
+                              isHighlighted ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100 focus-visible:opacity-100'
+                            }`}
                           >
-                            {item.logoUrl ? (
-                              <img
-                                src={item.logoUrl}
-                                alt=""
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                className="max-h-[64%] max-w-[70%] object-contain"
-                              />
-                            ) : (
-                              <span className="font-display text-xs font-bold text-white/90">
-                                {getChannelInitials(item.name)}
-                              </span>
-                            )}
-                            {badge && (
-                              <span
-                                className={`absolute left-1 top-1 max-w-[90%] truncate rounded px-1.5 py-0.5 text-[8px] font-bold text-white ${
-                                  isRunning ? accentClass : 'bg-black/75'
-                                }`}
-                              >
-                                {badge}
-                              </span>
-                            )}
-                          </div>
-                          <span className={`truncate text-[11px] ${isRunning ? 'font-bold text-white' : 'text-[#d4d4dc]'}`}>
-                            {item.name}
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <div
+                              className={`relative flex h-16 w-full items-center justify-center overflow-hidden rounded-lg bg-[#141418] ${
+                                isHighlighted
+                                  ? 'ring-2 ring-white'
+                                  : isRunning
+                                  ? incognito
+                                    ? 'ring-2 ring-[#818cf8]'
+                                    : 'ring-2 ring-[#e50914]'
+                                  : 'ring-1 ring-white/15 group-hover/strip:ring-white/60 group-focus-visible/strip:ring-2 group-focus-visible/strip:ring-white'
+                              }`}
+                              style={{
+                                backgroundImage: `radial-gradient(circle, ${getChannelColor(item.name)}44 0%, #111115 80%)`,
+                              }}
+                            >
+                              {item.logoUrl ? (
+                                <img
+                                  src={item.logoUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-[64%] max-w-[70%] object-contain"
+                                />
+                              ) : (
+                                <span className="font-display text-xs font-bold text-white/90">
+                                  {getChannelInitials(item.name)}
+                                </span>
+                              )}
+                              {badge && (
+                                <span
+                                  className={`absolute left-1 top-1 max-w-[90%] truncate rounded px-1.5 py-0.5 text-[8px] font-bold text-white ${
+                                    isRunning ? accentClass : 'bg-black/75'
+                                  }`}
+                                >
+                                  {badge}
+                                </span>
+                              )}
+                            </div>
+                            <span className={`truncate text-[11px] ${isRunning ? 'font-bold text-white' : 'text-[#d4d4dc]'}`}>
+                              {item.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
