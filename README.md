@@ -7,13 +7,13 @@ Remix / AI rebuild guide (Easy non-tech + Full technical): **[`rimix this app wi
 ## Highlights
 - **Smart 4-Step Remote Controller**: Press **Down** or **OK** while watching for Play/Pause, per-channel Audio Sync, Favorite, Hide, and **Multi-View** (Step 1), plus customizable quick channel strips in Steps 2–4.
 - **Smooth Left-Center Strip Scrolling & Two Browse Modes**: Switch between **Way 1 (Auto-load on Left/Right)** and **Way 2 (Move highlight, press OK to load)** in **Settings → Player & Remote**. Channels glide smoothly around the left-center slot.
-- **Multi-View (2 Screens & 3 Screens Side-by-Side)** in both **Main** and **Private** profiles:
-  - **2 Screens** or **3 Screens** locked in a crisp **fixed upper 16:9 row** so videos never jump, shrink, or flicker when opening the menu.
-  - All active screen details, live show progress, screen roster, and the 4-step menu sit cleanly in the **fixed lower zone below the videos**.
-  - Only the selected screen plays sound; the other screen(s) stay muted.
-  - **Left / Right** moves between screens and switches audio · **Down** always opens the 4-step menu for that screen · **OK** zooms straight to full screen.
-  - Press **Back** from full screen to return to Multi-View **keeping the channel you switched to** (e.g., watching `a, b, c` → zoom `a` → switch to `f` → Back → **`f, b, c`**).
-  - Separate saved screen layouts for Main and Private profiles, with low-RAM tuning for 2 GB TV boxes (`720p` for 2 screens, `540p` for 3 screens).
+- **Dual-Screen Multi-View (1 Screen & 2 Screens)** in both **Main** and **Private** profiles:
+  - Clean **spotless video tiles** — no `1` / `2` numbers or `Audio` badges blocking the picture.
+  - Each screen displays its own full details **directly below its video**: channel logo, name, category (with inline `· Audio` on the active screen), live show, and progress bar — no duplicate roster list.
+  - **Short `OK`** toggles **zero-buffer Spotlight** (`~72%` active left / `~28%` passive right) with **no reload or buffering** because both live players stay mounted continuously.
+  - **`Hold OK`** (or **double-click** in the Web Preview) opens true single-channel **Full Screen**; press **Back** to return keeping the channel you switched to (e.g., watching `a, b` → zoom `a` → switch to `f` → Back → **`f, b`**).
+  - **Left / Right** switches the active screen & audio · **Down** opens the 4-step menu in the fixed lower zone without moving or shrinking the videos.
+  - Separate saved screen pairs for Main and Private profiles, tuned for 2 GB TV boxes (`720p` / `6 MB` buffer per stream).
 - **Seamless Channel Switching & Clean Buffering**: Preloads the next channel in the background before switching (zero black flash) with a light **6s/18s** buffer profile. Same-channel buffering shows a quiet top-left spinner (no arrow), while switching shows the next channel logo inside a spinning ring.
 - **Private Profile (Profile 2)**: Optional separate PIN-locked workspace with its own playlists, favorites, history, Multi-View slots, and optional auto-delete timer.
 - **100% In-App Backup & Restore**: Saves to a fixed **`iptv-data-backup.json`** file in public **Downloads** (overwrites the previous backup to save space) without needing an external file manager app. Restore still detects older dated `iptv-data-backup-*.json` files and USB drives.

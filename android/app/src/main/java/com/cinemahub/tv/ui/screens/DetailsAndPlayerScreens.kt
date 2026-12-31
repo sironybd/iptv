@@ -335,9 +335,12 @@ fun IptvPlayerScreen(
     var browseStripIdx by remember { mutableIntStateOf(0) }
     var syncPanelOpen by remember { mutableStateOf(false) }
     var multiViewPanelOpen by remember { mutableStateOf(false) }
-    var multiViewMode by remember { mutableIntStateOf(1) } // 1, 2, or 3
+    var multiViewMode by remember { mutableIntStateOf(1) } // 1 or 2
     var multiViewSlots by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var focusedSlot by remember { mutableIntStateOf(0) }
+    var isSpotlight by remember { mutableStateOf(false) }
+    var holdOkJob by remember { mutableStateOf<Job?>(null) }
+    var holdOkFired by remember { mutableStateOf(false) }
     var zoomReturnState by remember { mutableStateOf<Triple<Int, List<IptvChannel>, Int>?>(null) }
     var syncStatusMsg by remember { mutableStateOf<String?>(null) }
     var syncStatusTick by remember { mutableIntStateOf(0) }
@@ -1123,10 +1126,10 @@ fun IptvPlayerScreen(
     }
 
     fun buildAutoFilledMultiSlots(primary: IptvChannel): List<IptvChannel> {
-        val result = ArrayList<IptvChannel>(3)
+        val result = ArrayList<IptvChannel>(2)
         val seen = HashSet<String>()
         fun tryAdd(ch: IptvChannel?) {
-            if (ch == null || result.size >= 3 || !seen.add(ch.id)) return
+            if (ch == null || result.size >= 2 || !seen.add(ch.id)) return
             result.add(ch)
         }
         tryAdd(primary)
@@ -1134,7 +1137,7 @@ fun IptvPlayerScreen(
         savedMultiViewSlots.forEach { tryAdd(byId[it]) }
         recentIds.forEach { tryAdd(byId[it]) }
         queue.forEach { tryAdd(it) }
-        while (result.size < 3) result.add(primary)
+        while (result.size < 2) result.add(primary)
         return result
     }
 
@@ -1153,13 +1156,14 @@ fun IptvPlayerScreen(
     fun enterMultiViewMode(nextMode: Int) {
         multiViewPanelOpen = false
         syncPanelOpen = false
-        val clampedMode = when (nextMode) {
-            2, 3 -> nextMode
-            else -> 1
-        }
+        holdOkJob?.cancel()
+        holdOkJob = null
+        holdOkFired = false
+        val clampedMode = if (nextMode == 2) 2 else 1
         if (clampedMode == 1) {
             val activeCh = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
             multiViewMode = 1
+            isSpotlight = false
             zoomReturnState = null
             playDirect(activeCh, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
             return
@@ -1171,30 +1175,33 @@ fun IptvPlayerScreen(
         isBuffering = false
         multiViewSlots = filled
         focusedSlot = 0
+        isSpotlight = false
         zoomReturnState = null
-        multiViewMode = clampedMode
+        multiViewMode = 2
         transitionStep(0)
         onSaveMultiViewSlots(filled.map { it.id })
     }
 
     fun zoomIntoMultiTile(slotIdx: Int) {
-        val safeIdx = slotIdx.coerceIn(0, (multiViewMode - 1).coerceAtLeast(0))
+        holdOkJob?.cancel()
+        holdOkJob = null
+        val safeIdx = slotIdx.coerceIn(0, 1)
         focusedSlot = safeIdx
         val target = multiViewSlots.getOrNull(safeIdx) ?: currentChannel
-        zoomReturnState = Triple(multiViewMode, multiViewSlots, safeIdx)
+        zoomReturnState = Triple(2, multiViewSlots.take(2), safeIdx)
         multiViewMode = 1
+        isSpotlight = false
         playDirect(target, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
     }
 
     fun restoreMultiViewFromZoom() {
         val saved = zoomReturnState ?: return
         zoomReturnState = null
-        val restoredMode = if (saved.first == 2 || saved.first == 3) saved.first else 2
-        val nextSlots = saved.second.take(3).toMutableList()
-        val targetIdx = saved.third.coerceIn(0, restoredMode - 1)
+        val nextSlots = saved.second.take(2).toMutableList()
+        val targetIdx = saved.third.coerceIn(0, 1)
         if (targetIdx < nextSlots.size) {
             val existingIdx = nextSlots.indices.firstOrNull { i ->
-                i != targetIdx && i < restoredMode && nextSlots[i].id == currentChannel.id
+                i != targetIdx && i < 2 && nextSlots[i].id == currentChannel.id
             }
             if (existingIdx != null) {
                 val displaced = nextSlots[targetIdx]
@@ -1207,7 +1214,8 @@ fun IptvPlayerScreen(
         releaseSinglePlayersForMultiView()
         multiViewSlots = nextSlots
         focusedSlot = targetIdx
-        multiViewMode = restoredMode
+        isSpotlight = false
+        multiViewMode = 2
         transitionStep(0)
         onSaveMultiViewSlots(nextSlots.map { it.id })
     }
@@ -1223,8 +1231,8 @@ fun IptvPlayerScreen(
         debounce: Boolean = true
     ) {
         if (multiViewMode > 1) {
-            val slotIdx = focusedSlot.coerceIn(0, (multiViewMode - 1).coerceAtLeast(0))
-            val base = if (multiViewSlots.size >= 3) multiViewSlots.take(3).toMutableList() else buildAutoFilledMultiSlots(currentChannel).toMutableList()
+            val slotIdx = focusedSlot.coerceIn(0, 1)
+            val base = if (multiViewSlots.size >= 2) multiViewSlots.take(2).toMutableList() else buildAutoFilledMultiSlots(currentChannel).toMutableList()
             base[slotIdx] = channel
             multiViewSlots = base
             onSaveMultiViewSlots(base.map { it.id })
@@ -1725,6 +1733,33 @@ fun IptvPlayerScreen(
                             else -> false
                         }
                     }
+                    if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) &&
+                        multiViewMode == 2 && downStep == 0 && !syncPanelOpen && !multiViewPanelOpen
+                    ) {
+                        when (native.action) {
+                            KeyEvent.ACTION_DOWN -> {
+                                if (native.repeatCount == 0) {
+                                    holdOkFired = false
+                                    holdOkJob?.cancel()
+                                    holdOkJob = scope.launch {
+                                        delay(550L)
+                                        holdOkFired = true
+                                        zoomIntoMultiTile(focusedSlot)
+                                    }
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.ACTION_UP -> {
+                                holdOkJob?.cancel()
+                                holdOkJob = null
+                                if (!holdOkFired) {
+                                    isSpotlight = !isSpotlight
+                                }
+                                holdOkFired = false
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                    }
                     if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
                     CrashDiagnostics.recordAction("Player key=$code step=$downStep mv=$multiViewMode ch=${currentChannel.name}")
                     if (downStep > 0) interactionTick++
@@ -1752,6 +1787,10 @@ fun IptvPlayerScreen(
                                 }
                                 downStep > 0 -> {
                                     transitionStep(0)
+                                    true
+                                }
+                                multiViewMode == 2 && isSpotlight -> {
+                                    isSpotlight = false
                                     true
                                 }
                                 multiViewMode > 1 -> {
@@ -1917,54 +1956,61 @@ fun IptvPlayerScreen(
                 .focusable()
         )
 
-        if (multiViewMode > 1) {
+        if (multiViewMode == 2) {
             val activeSlotCh = multiViewSlots.getOrNull(focusedSlot) ?: currentChannel
             val activeSlotCat = CatalogData.effectiveCategory(activeSlotCh, displayCategoryMap, brandByChannelId)
             val activeSlotEpg = CatalogData.findEpgSnapshot(activeSlotCh, epgMap)
-            val stageWeight = if (multiViewMode == 2) 0.54f else 0.46f
-            Column(modifier = Modifier.fillMaxSize()) {
-                MultiViewStageRow(
-                    mode = multiViewMode,
+            val canvasBg = if (incognito) Color(0xFF0B0B12) else Color(0xFF0E0E12)
+            Column(modifier = Modifier.fillMaxSize().background(canvasBg)) {
+                DualViewStage(
                     slots = multiViewSlots,
                     focusedSlot = focusedSlot,
+                    isSpotlight = isSpotlight,
+                    menuOpen = downStep > 0,
+                    epgMap = epgMap,
+                    displayCategoryMap = displayCategoryMap,
+                    brandByChannelId = brandByChannelId,
                     accent = accent,
-                    onActivateTile = { idx ->
-                        if (focusedSlot == idx) zoomIntoMultiTile(idx) else focusedSlot = idx
+                    onTapTile = { idx ->
+                        if (focusedSlot == idx) isSpotlight = !isSpotlight else focusedSlot = idx
                     },
+                    onLongPressTile = { idx -> zoomIntoMultiTile(idx) },
                     modifier = Modifier
-                        .weight(stageWeight)
+                        .weight(if (downStep > 0) 0.56f else 1f)
                         .fillMaxWidth()
                         .focusProperties { canFocus = false }
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.08f))
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f - stageWeight)
-                        .fillMaxWidth()
-                        .background(if (incognito) Color(0xFF0B0B12) else Color(0xFF0E0E12))
-                ) {
-                    if (downStep == 0) {
-                        MultiViewIdleDetailsPanel(
-                            mode = multiViewMode,
-                            slots = multiViewSlots,
-                            focusedSlot = focusedSlot,
-                            effectiveCategory = activeSlotCat,
-                            epg = activeSlotEpg,
-                            accent = accent,
-                            isPrivateProfile = incognito,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        val screenPrefix = "Screen ${focusedSlot + 1} · "
-                        val step1Meta = screenPrefix + "${activeSlotCh.playlistName} · $activeSlotCat" +
+
+                if (downStep == 0) {
+                    Text(
+                        text = if (isSpotlight) {
+                            "Left / Right Switch Spotlight  ·  OK Equal View  ·  Hold OK Full Screen  ·  Down Menu"
+                        } else {
+                            "Left / Right Switch Screen  ·  OK Enlarge (No Buffer)  ·  Hold OK Full Screen  ·  Down Menu"
+                        },
+                        color = CinemaMuted.copy(alpha = 0.7f),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(0.44f)
+                            .fillMaxWidth()
+                            .background(canvasBg)
+                    ) {
+                        val step1Meta = "${activeSlotCh.playlistName} · $activeSlotCat" +
                             if (activeSlotEpg != null) " · ${activeSlotEpg.now.title} (${CatalogData.formatTimeRange(activeSlotEpg.now.startMs, activeSlotEpg.now.stopMs)})"
-                            else " · Up: details · Down: ${modeTitle(modeForStep(2))}"
-                        val stripTitle = screenPrefix + when (activeMode) {
+                            else " · Up: hide menu · Down: ${modeTitle(modeForStep(2))}"
+                        val stripTitle = when (activeMode) {
                             "recent" -> "Recent Channels"
                             "frequent" -> "Most Frequently Watched"
                             "favorite" -> "Favorite Channels"

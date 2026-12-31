@@ -422,11 +422,11 @@ export function useIptvStore() {
   );
   const [multiViewSlots, setMultiViewSlotsState] = useState<string[]>(() => {
     const raw = readJson<string[]>(STORAGE.multiViewSlots, []);
-    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 4) : [];
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 2) : [];
   });
   const [incMultiViewSlots, setIncMultiViewSlotsState] = useState<string[]>(() => {
     const raw = readJson<string[]>(STORAGE.incMultiViewSlots, []);
-    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 4) : [];
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 2) : [];
   });
   const [incWatchCounts, setIncWatchCounts] = useState<Record<string, number>>(() =>
     readJson<Record<string, number>>(STORAGE.incWatchCounts, {})
@@ -661,8 +661,8 @@ export function useIptvStore() {
   useEffect(() => writeJson(STORAGE.incFavoriteSnapshots, incFavoriteSnapshots), [incFavoriteSnapshots]);
   useEffect(() => writeJson(STORAGE.incFavorites, incFavorites), [incFavorites]);
   useEffect(() => writeJson(STORAGE.incRecent, incRecentIds.slice(0, 40)), [incRecentIds]);
-  useEffect(() => writeJson(STORAGE.multiViewSlots, multiViewSlots.slice(0, 3)), [multiViewSlots]);
-  useEffect(() => writeJson(STORAGE.incMultiViewSlots, incMultiViewSlots.slice(0, 3)), [incMultiViewSlots]);
+  useEffect(() => writeJson(STORAGE.multiViewSlots, multiViewSlots.slice(0, 2)), [multiViewSlots]);
+  useEffect(() => writeJson(STORAGE.incMultiViewSlots, incMultiViewSlots.slice(0, 2)), [incMultiViewSlots]);
   useEffect(() => writeJson(STORAGE.incWatchCounts, incWatchCounts), [incWatchCounts]);
   useEffect(() => writeJson(STORAGE.incChannelSyncOffsets, incChannelSyncOffsets), [incChannelSyncOffsets]);
   useEffect(() => writeJson(STORAGE.incHidden, incHiddenIds), [incHiddenIds]);
@@ -1643,7 +1643,7 @@ export function useIptvStore() {
   }, []);
 
   const setMultiViewSlots = useCallback((scope: PlaylistScope, slotIds: string[]) => {
-    const clean = slotIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 4);
+    const clean = slotIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 2);
     const setter = scope === 'incognito' ? setIncMultiViewSlotsState : setMultiViewSlotsState;
     setter((prev) => {
       if (prev.length === clean.length && prev.every((id, idx) => id === clean[idx])) return prev;

@@ -1121,12 +1121,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun loadMultiViewSlots(scope: PlaylistScope): List<String> {
         val key = if (scope == PlaylistScope.INCOGNITO) Keys.incMultiViewSlots else Keys.multiViewSlots
         val raw = safePrefsFlow().map { it[key] }.first() ?: return emptyList()
-        return decodeStringList(raw).take(3)
+        return decodeStringList(raw).take(2)
     }
 
     suspend fun saveMultiViewSlots(scope: PlaylistScope, slotIds: List<String>) {
         val key = if (scope == PlaylistScope.INCOGNITO) Keys.incMultiViewSlots else Keys.multiViewSlots
-        context.iptvDataStore.edit { it[key] = encodeStringList(slotIds.filter { id -> id.isNotBlank() }.take(3)) }
+        context.iptvDataStore.edit { it[key] = encodeStringList(slotIds.filter { id -> id.isNotBlank() }.take(2)) }
     }
 
     suspend fun saveBackupFolder(id: String, path: String, label: String) {

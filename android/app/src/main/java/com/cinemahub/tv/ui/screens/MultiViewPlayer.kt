@@ -15,6 +15,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,14 +23,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +50,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,25 +79,38 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.cinemahub.tv.data.CatalogData
+import com.cinemahub.tv.data.EpgProgram
 import com.cinemahub.tv.data.EpgSnapshot
 import com.cinemahub.tv.data.IptvChannel
 import com.cinemahub.tv.ui.theme.CinemaMuted
 import com.cinemahub.tv.ui.theme.CinemaText
 
-private val MultiTileShape = RoundedCornerShape(10.dp)
-private val MultiPillShape = RoundedCornerShape(50)
+private val DualTileShape = RoundedCornerShape(10.dp)
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun MultiViewStageRow(
-    mode: Int, // 2 or 3
+internal fun DualViewStage(
     slots: List<IptvChannel>,
     focusedSlot: Int,
+    isSpotlight: Boolean,
+    menuOpen: Boolean,
+    epgMap: Map<String, List<EpgProgram>>,
+    displayCategoryMap: Map<String, String>,
+    brandByChannelId: Map<String, String>,
     accent: Color,
-    onActivateTile: (Int) -> Unit,
+    onTapTile: (Int) -> Unit,
+    onLongPressTile: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val visibleSlots = remember(slots, mode) { slots.take(mode) }
+    val safeSlots = remember(slots) {
+        when {
+            slots.size >= 2 -> slots.take(2)
+            slots.size == 1 -> listOf(slots[0], slots[0])
+            else -> emptyList()
+        }
+    }
+    if (safeSlots.size < 2) return
+
     val httpFactory = remember {
         DefaultHttpDataSource.Factory()
             .setUserAgent("IPTV-AndroidTV/1.0")
@@ -99,34 +119,59 @@ internal fun MultiViewStageRow(
             .setAllowCrossProtocolRedirects(true)
     }
 
-    Box(
+    // Single BoxWithConstraints keeps slot 0 & slot 1 mounted with stable keys so
+    // switching Equal (50/50) <-> Spotlight (72/28) or flipping active left NEVER recreates players!
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .background(Color(0xFF050508))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        if (visibleSlots.size >= mode) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleSlots.forEachIndexed { idx, ch ->
-                    MultiViewTile(
-                        channel = ch,
-                        slotIndex = idx,
-                        mode = mode,
-                        httpFactory = httpFactory,
-                        isFocused = focusedSlot == idx,
-                        hasAudio = focusedSlot == idx,
-                        accent = accent,
-                        onClick = { onActivateTile(idx) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(16f / 9f)
-                    )
+        val totalW = maxWidth
+        val totalH = maxHeight
+        val gap = 12.dp
+        val passiveSlot = if (focusedSlot == 0) 1 else 0
+
+        listOf(0, 1).forEach { slotIdx ->
+            key(slotIdx) {
+                val isActive = slotIdx == focusedSlot
+                val isBigLeft = isSpotlight && slotIdx == focusedSlot
+                val isSmallRight = isSpotlight && slotIdx == passiveSlot
+
+                val colX = when {
+                    !isSpotlight -> if (slotIdx == 0) 0.dp else (totalW - gap) * 0.5f + gap
+                    isBigLeft -> 0.dp
+                    else -> (totalW - gap) * 0.72f + gap
                 }
+                val colW = when {
+                    !isSpotlight -> (totalW - gap) * 0.5f
+                    isBigLeft -> (totalW - gap) * 0.72f
+                    else -> (totalW - gap) * 0.28f
+                }
+                val colY = if (isSmallRight) 0.dp else 0.dp
+                val colH = totalH
+
+                val ch = safeSlots[slotIdx]
+                val effectiveCat = CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
+                val epg = CatalogData.findEpgSnapshot(ch, epgMap)
+
+                DualViewColumn(
+                    channel = ch,
+                    effectiveCategory = effectiveCat,
+                    epg = epg,
+                    httpFactory = httpFactory,
+                    isFocused = isActive,
+                    hasAudio = isActive,
+                    compactDetails = isSmallRight,
+                    showDetails = !menuOpen,
+                    accent = accent,
+                    onTap = { onTapTile(slotIdx) },
+                    onLongPress = { onLongPressTile(slotIdx) },
+                    modifier = Modifier
+                        .offset(x = colX, y = colY)
+                        .width(colW)
+                        .height(colH)
+                )
             }
         }
     }
@@ -134,15 +179,18 @@ internal fun MultiViewStageRow(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun MultiViewTile(
+private fun DualViewColumn(
     channel: IptvChannel,
-    slotIndex: Int,
-    mode: Int,
+    effectiveCategory: String,
+    epg: EpgSnapshot?,
     httpFactory: DefaultHttpDataSource.Factory,
     isFocused: Boolean,
     hasAudio: Boolean,
+    compactDetails: Boolean,
+    showDetails: Boolean,
     accent: Color,
-    onClick: () -> Unit,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -151,23 +199,21 @@ private fun MultiViewTile(
     var tileError by remember(channel.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channel.id) { mutableIntStateOf(0) }
 
-    // Adaptive lightweight ExoPlayer: 2 screens -> 720p (6 MB), 3 screens -> 540p qHD (4 MB)
-    val exoPlayer = remember(mode) {
-        val maxW = if (mode == 2) 1280 else 960
-        val maxH = if (mode == 2) 720 else 540
+    // Persistent lightweight 720p ExoPlayer (6 MB buffer) per slot — survives Equal <-> Spotlight!
+    val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (mode == 2) 3_000 else 2_500,
-                if (mode == 2) 8_000 else 6_500,
+                3_000,
+                8_000,
                 1_000,
                 2_500
             )
-            .setTargetBufferBytes(if (mode == 2) 6 * 1024 * 1024 else 4 * 1024 * 1024)
+            .setTargetBufferBytes(6 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
-                .setMaxVideoSize(maxW, maxH)
+                .setMaxVideoSize(1280, 720)
                 .setForceHighestSupportedBitrate(false)
                 .setPreferredAudioLanguages("bn", "en", "hi")
                 .build()
@@ -189,12 +235,12 @@ private fun MultiViewTile(
             }
     }
 
-    // Audio strictly follows the focused tile
+    // Audio switches instantaneously without reloading the stream
     LaunchedEffect(exoPlayer, hasAudio) {
         exoPlayer.volume = if (hasAudio) 1f else 0f
     }
 
-    // Load or reload only this slot's channel
+    // Only loads/reloads when this slot's channel actually changes (or user clicks Retry)
     LaunchedEffect(exoPlayer, channel.id, channel.streamUrl, reloadNonce) {
         isBuffering = true
         tileError = null
@@ -244,139 +290,8 @@ private fun MultiViewTile(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Box(
-        modifier = modifier
-            .clip(MultiTileShape)
-            .background(Color(0xFF0A0A10))
-            .border(
-                width = if (isFocused) 2.5.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
-                shape = MultiTileShape
-            )
-            .pointerInput(onClick) { detectTapGestures { onClick() } }
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    player = exoPlayer
-                }
-            },
-            update = { view ->
-                if (view.player !== exoPlayer) view.player = exoPlayer
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Minimal top-left screen badge
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(if (isFocused) accent else Color.Black.copy(alpha = 0.68f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "${slotIndex + 1}",
-                color = Color.White,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // Minimal corner buffering spinner (no arrow)
-        if (isBuffering && tileError == null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 36.dp, top = 8.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.72f)),
-                contentAlignment = Alignment.Center
-            ) {
-                MultiViewMiniSpinner(color = accent)
-            }
-        }
-
-        // Minimal top-right audio indicator (only focused screen plays sound)
-        if (hasAudio) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .clip(MultiPillShape)
-                    .background(accent)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "Audio",
-                    color = Color.White,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Single-tile error state (never disturbs other playing screens)
-        if (tileError != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xE60B0B12))
-                    .padding(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = channel.name,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = tileError.orEmpty(),
-                    color = CinemaMuted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-                )
-                TvActionButton(
-                    label = "Retry",
-                    compact = true,
-                    accent = accent,
-                    onClick = { reloadNonce++ }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MultiViewIdleDetailsPanel(
-    mode: Int,
-    slots: List<IptvChannel>,
-    focusedSlot: Int,
-    effectiveCategory: String,
-    epg: EpgSnapshot?,
-    accent: Color,
-    isPrivateProfile: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val visibleSlots = remember(slots, mode) { slots.take(mode) }
-    val activeChannel = visibleSlots.getOrNull(focusedSlot) ?: slots.firstOrNull() ?: return
-    val seedColor = remember(activeChannel.name) { Color(CatalogData.colorFor(activeChannel.name)) }
-    val logoRequest = remember(activeChannel.logoUrl, context) {
-        activeChannel.logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
+    val logoRequest = remember(channel.logoUrl, context) {
+        channel.logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .memoryCacheKey(url)
@@ -389,69 +304,169 @@ internal fun MultiViewIdleDetailsPanel(
                 .build()
         }
     }
-    val canvasColor = if (isPrivateProfile) Color(0xFF0B0B12) else Color(0xFF0E0E12)
+    val seedColor = remember(channel.name) { Color(CatalogData.colorFor(channel.name)) }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(canvasColor)
-            .padding(horizontal = 28.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Active screen hero details
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+        // Spotless 16:9 video frame — NO 1/2 badges, NO Audio pill on video
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .aspectRatio(16f / 9f)
+                .clip(DualTileShape)
+                .background(Color(0xFF0A0A10))
+                .border(
+                    width = if (isFocused) 2.5.dp else 1.dp,
+                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
+                    shape = DualTileShape
+                )
+                .pointerInput(onTap, onLongPress) {
+                    detectTapGestures(
+                        onTap = { onTap() },
+                        onLongPress = { onLongPress() }
+                    )
+                }
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        player = exoPlayer
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) view.player = exoPlayer
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Quiet corner buffering spinner only (no arrow, no text clutter)
+            if (isBuffering && tileError == null) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .background(seedColor.copy(alpha = 0.25f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                        .background(Color.Black.copy(alpha = 0.65f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (logoRequest != null) {
-                        AsyncImage(
-                            model = logoRequest,
-                            contentDescription = activeChannel.name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().padding(6.dp)
-                        )
-                    } else {
-                        Text(
-                            text = CatalogData.initialsFor(activeChannel.name),
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    DualViewMiniSpinner(color = accent)
                 }
+            }
+
+            // Isolated single-tile error state (never disturbs the other running channel)
+            if (tileError != null) {
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xE60B0B12))
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "Screen ${focusedSlot + 1} · ${activeChannel.name}",
-                        color = CinemaText,
-                        fontSize = 22.sp,
+                        text = channel.name,
+                        color = Color.White,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${activeChannel.playlistName} · $effectiveCategory · Audio Active",
+                        text = tileError.orEmpty(),
                         color = CinemaMuted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                    )
+                    TvActionButton(
+                        label = "Retry",
+                        compact = true,
+                        accent = accent,
+                        onClick = { reloadNonce++ }
                     )
                 }
             }
+        }
 
-            if (epg != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Per-screen details block directly beneath this matching video
+        if (showDetails) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactDetails) 5.dp else 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compactDetails) 8.dp else 10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (compactDetails) 30.dp else 38.dp)
+                            .clip(CircleShape)
+                            .background(seedColor.copy(alpha = 0.24f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (logoRequest != null) {
+                            AsyncImage(
+                                model = logoRequest,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(4.dp)
+                            )
+                        } else {
+                            Text(
+                                text = CatalogData.initialsFor(channel.name),
+                                color = Color.White,
+                                fontSize = if (compactDetails) 10.sp else 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = channel.name,
+                            color = if (isFocused) Color.White else CinemaText.copy(alpha = 0.88f),
+                            fontSize = if (compactDetails) 13.sp else 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val metaLine = buildAnnotatedString {
+                            withStyle(SpanStyle(color = CinemaMuted)) {
+                                append(effectiveCategory)
+                            }
+                            if (hasAudio) {
+                                withStyle(SpanStyle(color = CinemaMuted)) { append(" · ") }
+                                withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
+                                    append("Audio")
+                                }
+                            }
+                        }
+                        Text(
+                            text = metaLine,
+                            fontSize = if (compactDetails) 11.sp else 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (epg != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -459,18 +474,20 @@ internal fun MultiViewIdleDetailsPanel(
                     ) {
                         Text(
                             text = epg.now.title,
-                            color = CinemaText.copy(alpha = 0.92f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            color = CinemaText.copy(alpha = if (isFocused) 0.92f else 0.72f),
+                            fontSize = if (compactDetails) 11.sp else 12.5.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         )
-                        Text(
-                            text = CatalogData.formatTimeRange(epg.now.startMs, epg.now.stopMs),
-                            color = CinemaMuted,
-                            fontSize = 12.sp
-                        )
+                        if (!compactDetails) {
+                            Text(
+                                text = CatalogData.formatTimeRange(epg.now.startMs, epg.now.stopMs),
+                                color = CinemaMuted,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -483,44 +500,17 @@ internal fun MultiViewIdleDetailsPanel(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(epg.progressFraction.coerceIn(0f, 1f))
-                                .background(accent)
+                                .background(if (hasAudio) accent else Color.White.copy(alpha = 0.45f))
                         )
                     }
                 }
             }
         }
-
-        // Calm unboxed roster & remote hints anchored at bottom
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleSlots.forEachIndexed { idx, ch ->
-                    val active = idx == focusedSlot
-                    Text(
-                        text = "${idx + 1}. ${ch.name}" + if (active) " (Audio)" else "",
-                        color = if (active) Color.White else CinemaMuted.copy(alpha = 0.78f),
-                        fontSize = 12.5.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-            }
-            Text(
-                text = "Left / Right Switch Screen  ·  Down Menu  ·  OK Full Screen  ·  Back Exit",
-                color = CinemaMuted.copy(alpha = 0.72f),
-                fontSize = 11.5.sp
-            )
-        }
     }
 }
 
 @Composable
-private fun MultiViewMiniSpinner(color: Color) {
+private fun DualViewMiniSpinner(color: Color) {
     val transition = rememberInfiniteTransition(label = "mv_spin")
     val angle by transition.animateFloat(
         initialValue = 0f,
@@ -531,7 +521,7 @@ private fun MultiViewMiniSpinner(color: Color) {
         ),
         label = "mv_angle"
     )
-    Canvas(modifier = Modifier.size(12.dp)) {
+    Canvas(modifier = Modifier.size(13.dp)) {
         val strokePx = 2.dp.toPx()
         drawCircle(color = Color.White.copy(alpha = 0.22f), style = Stroke(width = strokePx))
         drawArc(
@@ -564,13 +554,13 @@ internal fun PlayerMultiViewPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "Multi-View Layout",
+                text = "Dual-Screen Layout",
                 color = Color.White,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Left / Right switches screen & audio · Down opens menu · OK zooms full screen",
+                text = "Left / Right switches screen & audio · OK enlarges (zero buffer) · Hold OK full screen · Down menu",
                 color = Color.White.copy(alpha = 0.7f),
                 fontSize = 10.5.sp
             )
@@ -593,13 +583,6 @@ internal fun PlayerMultiViewPanel(
                 compact = true,
                 accent = accent,
                 onClick = { onSelectMode(2) }
-            )
-            TvActionButton(
-                label = "3 Screens",
-                primary = currentMode == 3,
-                compact = true,
-                accent = accent,
-                onClick = { onSelectMode(3) }
             )
             TvActionButton(
                 label = "Close",
