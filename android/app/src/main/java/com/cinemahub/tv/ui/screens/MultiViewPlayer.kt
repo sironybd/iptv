@@ -96,6 +96,10 @@ internal fun DualViewStage(
     brandByChannelId: Map<String, String>,
     accent: Color,
     splitActivePct: Int = 70,
+    slotPlayers: Array<ExoPlayer?> = emptyArray(),
+    onBindSlotPlayer: (Int, ExoPlayer) -> Unit = { _, _ -> },
+    canReleaseSlotPlayer: (Int, ExoPlayer) -> Boolean = { _, _ -> true },
+    onRegisterSlotView: (Int, PlayerView?) -> Unit = { _, _ -> },
     onTapTile: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -144,10 +148,15 @@ internal fun DualViewStage(
                 val epg = CatalogData.findEpgSnapshot(ch, epgMap)
 
                 DualViewColumn(
+                    slotIndex = slotIdx,
                     channel = ch,
                     effectiveCategory = effectiveCat,
                     epg = epg,
                     httpFactory = httpFactory,
+                    adoptedPlayer = slotPlayers.getOrNull(slotIdx),
+                    onBindPlayer = { p -> onBindSlotPlayer(slotIdx, p) },
+                    canReleasePlayer = { p -> canReleaseSlotPlayer(slotIdx, p) },
+                    onRegisterView = { v -> onRegisterSlotView(slotIdx, v) },
                     isFocused = isActive,
                     hasAudio = isActive,
                     isPaused = isPaused,
@@ -168,10 +177,15 @@ internal fun DualViewStage(
 @OptIn(UnstableApi::class)
 @Composable
 private fun DualViewColumn(
+    slotIndex: Int,
     channel: IptvChannel,
     effectiveCategory: String,
     epg: EpgSnapshot?,
     httpFactory: DefaultHttpDataSource.Factory,
+    adoptedPlayer: ExoPlayer?,
+    onBindPlayer: (ExoPlayer) -> Unit,
+    canReleasePlayer: (ExoPlayer) -> Boolean,
+    onRegisterView: (PlayerView?) -> Unit,
     isFocused: Boolean,
     hasAudio: Boolean,
     isPaused: Boolean,
@@ -183,45 +197,56 @@ private fun DualViewColumn(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var isBuffering by remember(channel.id) { mutableStateOf(true) }
+    val cleanUrl = remember(channel.streamUrl) { channel.streamUrl.trim() }
+
+    // Persistent lightweight 720p ExoPlayer (6 MB buffer) per slot — adopts live single-screen player when matching!
+    val exoPlayer = remember(slotIndex) {
+        (adoptedPlayer ?: run {
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    3_000,
+                    8_000,
+                    1_000,
+                    2_500
+                )
+                .setTargetBufferBytes(6 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+            val trackSelector = DefaultTrackSelector(context).apply {
+                parameters = buildUponParameters()
+                    .setMaxVideoSize(1280, 720)
+                    .setForceHighestSupportedBitrate(false)
+                    .setPreferredAudioLanguages("bn", "en", "hi")
+                    .build()
+            }
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                .setEnableDecoderFallback(true)
+
+            ExoPlayer.Builder(context, renderersFactory)
+                .setTrackSelector(trackSelector)
+                .setLoadControl(loadControl)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+                .build()
+        }).apply {
+            videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            repeatMode = Player.REPEAT_MODE_OFF
+            volume = if (hasAudio) 1f else 0f
+            playWhenReady = !isPaused
+        }
+    }
+
+    val alreadyLiveSameUrl = remember(exoPlayer, cleanUrl) {
+        cleanUrl.isNotBlank() &&
+            exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString() == cleanUrl &&
+            exoPlayer.playbackState != Player.STATE_IDLE &&
+            exoPlayer.playerError == null
+    }
+    var isBuffering by remember(channel.id) {
+        mutableStateOf(if (alreadyLiveSameUrl) exoPlayer.playbackState == Player.STATE_BUFFERING else true)
+    }
     var tileError by remember(channel.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channel.id) { mutableIntStateOf(0) }
-
-    // Persistent lightweight 720p ExoPlayer (6 MB buffer) per slot — survives 70/30 <-> 30/70 flips!
-    val exoPlayer = remember {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                3_000,
-                8_000,
-                1_000,
-                2_500
-            )
-            .setTargetBufferBytes(6 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
-                .setMaxVideoSize(1280, 720)
-                .setForceHighestSupportedBitrate(false)
-                .setPreferredAudioLanguages("bn", "en", "hi")
-                .build()
-        }
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true)
-
-        ExoPlayer.Builder(context, renderersFactory)
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-            .build()
-            .apply {
-                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                repeatMode = Player.REPEAT_MODE_OFF
-                volume = if (hasAudio) 1f else 0f
-                playWhenReady = !isPaused
-            }
-    }
 
     // Audio switches instantaneously without reloading the stream
     LaunchedEffect(exoPlayer, hasAudio) {
@@ -234,12 +259,30 @@ private fun DualViewColumn(
     }
 
     // Only loads/reloads when this slot's channel actually changes (or user clicks Retry)
-    LaunchedEffect(exoPlayer, channel.id, channel.streamUrl, reloadNonce) {
+    LaunchedEffect(exoPlayer, channel.id, cleanUrl, reloadNonce) {
+        if (cleanUrl.isBlank()) {
+            isBuffering = false
+            tileError = "Stream unavailable"
+            return@LaunchedEffect
+        }
+        val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (
+            reloadNonce == 0 &&
+            currentUri == cleanUrl &&
+            exoPlayer.playbackState != Player.STATE_IDLE &&
+            exoPlayer.playerError == null
+        ) {
+            isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+            tileError = null
+            exoPlayer.volume = if (hasAudio) 1f else 0f
+            exoPlayer.playWhenReady = !isPaused
+            return@LaunchedEffect
+        }
         isBuffering = true
         tileError = null
         runCatching {
             exoPlayer.stop()
-            exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+            exoPlayer.setMediaItem(MediaItem.fromUri(cleanUrl))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = !isPaused
         }.onFailure {
@@ -249,6 +292,7 @@ private fun DualViewColumn(
     }
 
     DisposableEffect(exoPlayer) {
+        onBindPlayer(exoPlayer)
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
@@ -267,7 +311,14 @@ private fun DualViewColumn(
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
-            runCatching { exoPlayer.release() }
+            if (canReleasePlayer(exoPlayer)) {
+                runCatching {
+                    exoPlayer.stop()
+                    exoPlayer.clearVideoSurface()
+                    exoPlayer.clearMediaItems()
+                    exoPlayer.release()
+                }
+            }
         }
     }
 
@@ -325,15 +376,24 @@ private fun DualViewColumn(
                     PlayerView(ctx).apply {
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setKeepContentOnPlayerReset(true)
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         player = exoPlayer
+                        onRegisterView(this)
                     }
                 },
                 update = { view ->
+                    onRegisterView(view)
                     if (view.player !== exoPlayer) view.player = exoPlayer
+                },
+                onRelease = { view ->
+                    runCatching { view.player = null }
+                    onRegisterView(null)
                 },
                 modifier = Modifier.fillMaxSize()
             )

@@ -102,6 +102,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import java.util.IdentityHashMap
 import kotlin.math.abs
 
 private val StripCardShape = RoundedCornerShape(9.dp)
@@ -259,6 +260,9 @@ private class PlayerHolder {
     var standbyUsesCustomAudioSink: Boolean = false
     var standbyListener: Player.Listener? = null
     var playerView: PlayerView? = null
+    val dualSlotPlayers = arrayOfNulls<ExoPlayer?>(2)
+    val dualSlotViews = arrayOfNulls<PlayerView?>(2)
+    val playerAudioDelayMap = IdentityHashMap<ExoPlayer, ChannelAudioDelayProcessor?>()
 }
 
 private val VALID_REQUIRED_STEP_MODES = setOf("recent", "frequent", "favorite", "category", "all")
@@ -381,11 +385,13 @@ fun IptvPlayerScreen(
         syncStatusTick++
     }
 
+    val playerHolder = remember { PlayerHolder() }
+
     fun createExoPlayer(
         audioDelayProcessor: ChannelAudioDelayProcessor?,
         isStandby: Boolean = false
     ): ExoPlayer? {
-        return runCatching {
+        val created = runCatching {
             val loadControl = if (isStandby) {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
@@ -448,6 +454,10 @@ fun IptvPlayerScreen(
         }.recoverCatching {
             ExoPlayer.Builder(context).build()
         }.getOrNull()
+        if (created != null) {
+            playerHolder.playerAudioDelayMap[created] = audioDelayProcessor
+        }
+        return created
     }
 
     fun buildMediaSource(channel: IptvChannel): MediaSource? = runCatching {
@@ -473,6 +483,7 @@ fun IptvPlayerScreen(
 
     fun releasePlayerSafely(player: ExoPlayer?, listener: Player.Listener? = null) {
         if (player == null) return
+        playerHolder.playerAudioDelayMap.remove(player)
         if (listener != null) runCatching { player.removeListener(listener) }
         runCatching { player.stop() }
         runCatching { player.clearVideoSurface() }
@@ -480,7 +491,6 @@ fun IptvPlayerScreen(
         runCatching { player.release() }
     }
 
-    val playerHolder = remember { PlayerHolder() }
     var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var transitionJob by remember { mutableStateOf<Job?>(null) }
     var zapDebounceJob by remember { mutableStateOf<Job?>(null) }
@@ -1140,16 +1150,148 @@ fun IptvPlayerScreen(
         return result
     }
 
+    fun releaseDualSlotSafely(slotIdx: Int) {
+        val existing = playerHolder.dualSlotPlayers.getOrNull(slotIdx)
+        runCatching { playerHolder.dualSlotViews.getOrNull(slotIdx)?.player = null }
+        if (slotIdx in playerHolder.dualSlotViews.indices) playerHolder.dualSlotViews[slotIdx] = null
+        if (slotIdx in playerHolder.dualSlotPlayers.indices) playerHolder.dualSlotPlayers[slotIdx] = null
+        if (existing != null && existing !== playerHolder.active) {
+            releasePlayerSafely(existing)
+        }
+    }
+
     fun releaseSinglePlayersForMultiView() {
         zapDebounceJob?.cancel()
         zapDebounceJob = null
         cancelStandby(clearPendingUi = true)
         zapTargetChannel = null
-        runCatching { playerHolder.active?.release() }
+        runCatching { playerHolder.playerView?.player = null }
+        releasePlayerSafely(playerHolder.active)
         playerHolder.active = null
         playerHolder.activeAudioDelay = null
         playerHolder.activeUsesCustomAudioSink = false
         activePlayer = null
+    }
+
+    fun handoffActiveToDualSlot(targetIdx: Int, targetChannel: IptvChannel) {
+        zapDebounceJob?.cancel()
+        zapDebounceJob = null
+        cancelStandby(clearPendingUi = true)
+        zapTargetChannel = null
+
+        val cleanUrl = targetChannel.streamUrl.trim()
+        val active = playerHolder.active
+        val canTransfer = active != null &&
+            playerError == null &&
+            cleanUrl.isNotBlank() &&
+            active.playbackState != Player.STATE_IDLE &&
+            active.playerError == null &&
+            active.currentMediaItem?.localConfiguration?.uri?.toString() == cleanUrl
+
+        for (i in 0..1) {
+            releaseDualSlotSafely(i)
+        }
+
+        runCatching { playerHolder.playerView?.player = null }
+        if (canTransfer && active != null && targetIdx in playerHolder.dualSlotPlayers.indices) {
+            playerHolder.playerAudioDelayMap[active] = playerHolder.activeAudioDelay
+            runCatching {
+                active.volume = 1f
+                active.playWhenReady = true
+            }
+            playerHolder.dualSlotPlayers[targetIdx] = active
+            playerHolder.active = null
+            playerHolder.activeAudioDelay = null
+            playerHolder.activeUsesCustomAudioSink = false
+            activePlayer = null
+        } else {
+            releasePlayerSafely(active)
+            playerHolder.active = null
+            playerHolder.activeAudioDelay = null
+            playerHolder.activeUsesCustomAudioSink = false
+            activePlayer = null
+        }
+    }
+
+    fun reclaimDualSlotToSingle(
+        slotIdx: Int,
+        target: IptvChannel,
+        nextZoomState: Triple<Int, List<IptvChannel>, Int>?
+    ) {
+        val safeIdx = slotIdx.coerceIn(0, 1)
+        val passiveIdx = 1 - safeIdx
+        zapDebounceJob?.cancel()
+        zapDebounceJob = null
+        cancelStandby(clearPendingUi = true)
+        zapTargetChannel = null
+
+        // Stop & release passive slot first so 2 GB RAM TV boxes stay within decoder budget
+        releaseDualSlotSafely(passiveIdx)
+
+        val claimed = playerHolder.dualSlotPlayers.getOrNull(safeIdx)
+        val cleanUrl = target.streamUrl.trim()
+        val targetDelayMs = (syncOffsets[target.id] ?: 0).coerceIn(0, 2000)
+        val needsCustomSink = targetDelayMs > 0
+        val claimedProcessor = if (claimed != null) playerHolder.playerAudioDelayMap[claimed] else null
+        val claimedHasCustomSink = claimedProcessor != null
+        val canReuse = claimed != null &&
+            cleanUrl.isNotBlank() &&
+            claimed.playbackState != Player.STATE_IDLE &&
+            claimed.playerError == null &&
+            claimed.currentMediaItem?.localConfiguration?.uri?.toString() == cleanUrl &&
+            claimedHasCustomSink == needsCustomSink
+
+        runCatching { playerHolder.dualSlotViews.getOrNull(safeIdx)?.player = null }
+        playerHolder.dualSlotViews[safeIdx] = null
+        playerHolder.dualSlotPlayers[safeIdx] = null
+
+        zoomReturnState = nextZoomState
+        pausedSlots = listOf(false, false)
+
+        if (canReuse && claimed != null) {
+            claimedProcessor?.setDelayMs(targetDelayMs)
+            runCatching {
+                claimed.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true
+                )
+                claimed.volume = 1f
+                claimed.playWhenReady = true
+            }
+            playerHolder.active = claimed
+            playerHolder.activeAudioDelay = claimedProcessor
+            playerHolder.activeUsesCustomAudioSink = claimedHasCustomSink
+            activePlayer = claimed
+            isPlaying = claimed.playWhenReady
+            isBuffering = claimed.playbackState == Player.STATE_BUFFERING
+            multiViewMode = 1
+            applyChannelMetadata(
+                channel = target,
+                keepStep = 0,
+                showToastIfHidden = true,
+                updateTapeFromJump = true,
+                sourceMode = "all",
+                sourceCategory = stripCategory,
+                deferParentNotify = true
+            )
+        } else {
+            if (claimed != null) {
+                releasePlayerSafely(claimed)
+            }
+            multiViewMode = 1
+            playDirect(
+                target,
+                keepStep = 0,
+                showToastIfHidden = true,
+                updateTapeFromJump = true,
+                sourceMode = "all",
+                sourceCategory = stripCategory,
+                deferParentNotify = true
+            )
+        }
     }
 
     fun toggleActiveSlotPause() {
@@ -1165,15 +1307,18 @@ fun IptvPlayerScreen(
         val clampedMode = if (nextMode == 2) 2 else 1
         if (clampedMode == 1) {
             val activeCh = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
-            multiViewMode = 1
-            pausedSlots = listOf(false, false)
-            zoomReturnState = null
-            playDirect(activeCh, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
+            if (multiViewMode > 1) {
+                reclaimDualSlotToSingle(focusedSlot, activeCh, nextZoomState = null)
+            } else {
+                multiViewMode = 1
+                pausedSlots = listOf(false, false)
+                zoomReturnState = null
+            }
             return
         }
         val baseCh = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
         val filled = buildAutoFilledMultiSlots(baseCh)
-        releaseSinglePlayersForMultiView()
+        handoffActiveToDualSlot(0, baseCh)
         playerError = null
         isBuffering = false
         multiViewSlots = filled
@@ -1190,10 +1335,11 @@ fun IptvPlayerScreen(
         val safeIdx = slotIdx.coerceIn(0, 1)
         focusedSlot = safeIdx
         val target = multiViewSlots.getOrNull(safeIdx) ?: currentChannel
-        zoomReturnState = Triple(2, multiViewSlots.take(2), safeIdx)
-        multiViewMode = 1
-        pausedSlots = listOf(false, false)
-        playDirect(target, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
+        reclaimDualSlotToSingle(
+            slotIdx = safeIdx,
+            target = target,
+            nextZoomState = Triple(2, multiViewSlots.take(2), safeIdx)
+        )
     }
 
     fun restoreMultiViewFromZoom() {
@@ -1213,7 +1359,7 @@ fun IptvPlayerScreen(
                 nextSlots[targetIdx] = currentChannel
             }
         }
-        releaseSinglePlayersForMultiView()
+        handoffActiveToDualSlot(targetIdx, currentChannel)
         multiViewSlots = nextSlots
         focusedSlot = targetIdx
         pausedSlots = listOf(false, false)
@@ -1468,7 +1614,8 @@ fun IptvPlayerScreen(
     }
 
     fun hideCurrentAndGoNext() {
-        val hiddenId = currentChannel.id
+        val targetCh = if (multiViewMode == 2) (multiViewSlots.getOrNull(focusedSlot) ?: currentChannel) else currentChannel
+        val hiddenId = targetCh.id
         val curIdx = orderedByCategory.indexOfFirst { it.id == hiddenId }
         val nextCandidate = if (curIdx >= 0 && orderedByCategory.size > 1) {
             var found: IptvChannel? = null
@@ -1485,7 +1632,11 @@ fun IptvPlayerScreen(
         }
         onHideChannel(hiddenId)
         if (nextCandidate != null) {
-            playDirect(nextCandidate, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true)
+            if (multiViewMode == 2) {
+                switchToChannel(nextCandidate, keepStep = downStep, showToastIfHidden = false, updateTapeFromJump = true)
+            } else {
+                playDirect(nextCandidate, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true)
+            }
         } else {
             onClose()
         }
@@ -1695,7 +1846,7 @@ fun IptvPlayerScreen(
         }
     }
 
-    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, then active player
+    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, dual slots, then active player
     DisposableEffect(Unit) {
         onDispose {
             transitionJob?.cancel()
@@ -1703,12 +1854,16 @@ fun IptvPlayerScreen(
             zapDebounceJob?.cancel()
             zapDebounceJob = null
             cancelStandby(clearPendingUi = false)
+            for (i in 0..1) {
+                releaseDualSlotSafely(i)
+            }
             runCatching { playerHolder.playerView?.player = null }
             playerHolder.playerView = null
             releasePlayerSafely(playerHolder.active)
             playerHolder.active = null
             playerHolder.activeAudioDelay = null
             playerHolder.activeUsesCustomAudioSink = false
+            playerHolder.playerAudioDelayMap.clear()
         }
     }
 
@@ -1914,14 +2069,15 @@ fun IptvPlayerScreen(
         )
 
         if (multiViewMode == 2) {
-            val activeSlotCh = multiViewSlots.getOrNull(focusedSlot) ?: currentChannel
-            val activeSlotCat = CatalogData.effectiveCategory(activeSlotCh, displayCategoryMap, brandByChannelId)
-            val activeSlotEpg = CatalogData.findEpgSnapshot(activeSlotCh, epgMap)
+            val safeSplitPct = dualViewSplitPct.coerceIn(50, 90)
+            val passiveSplitPct = 100 - safeSplitPct
+            val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
             val canvasBg = if (incognito) Color(0xFF0B0B12) else Color(0xFF0E0E12)
-            Column(modifier = Modifier.fillMaxSize().background(canvasBg)) {
-                val safeSplitPct = dualViewSplitPct.coerceIn(50, 90)
-                val passiveSplitPct = 100 - safeSplitPct
-                val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(canvasBg)
+            ) {
                 DualViewStage(
                     slots = multiViewSlots,
                     focusedSlot = focusedSlot,
@@ -1932,174 +2088,39 @@ fun IptvPlayerScreen(
                     brandByChannelId = brandByChannelId,
                     accent = accent,
                     splitActivePct = safeSplitPct,
+                    slotPlayers = playerHolder.dualSlotPlayers,
+                    onBindSlotPlayer = { idx, player ->
+                        if (idx in playerHolder.dualSlotPlayers.indices) {
+                            playerHolder.dualSlotPlayers[idx] = player
+                        }
+                    },
+                    canReleaseSlotPlayer = { idx, player ->
+                        playerHolder.active !== player &&
+                            playerHolder.dualSlotPlayers.getOrNull(idx) === player
+                    },
+                    onRegisterSlotView = { idx, view ->
+                        if (idx in playerHolder.dualSlotViews.indices) {
+                            playerHolder.dualSlotViews[idx] = view
+                        }
+                    },
                     onTapTile = { idx ->
                         if (focusedSlot == idx) toggleActiveSlotPause() else focusedSlot = idx
                     },
                     modifier = Modifier
-                        .weight(if (downStep > 0) 0.56f else 1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
+                        .padding(bottom = if (downStep == 0 && showRemoteHints) 28.dp else 0.dp)
                         .focusProperties { canFocus = false }
                 )
-
-                if (downStep == 0) {
-                    if (showRemoteHints) {
-                        Text(
-                            text = "Left / Right Switch Active ($safeSplitPct/$passiveSplitPct)  ·  OK Play / Pause  ·  Down Menu",
-                            color = Color.White.copy(alpha = hintAlpha),
-                            fontSize = 11.5.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        )
-                    }
-                } else {
-                    Box(
+                if (downStep == 0 && showRemoteHints) {
+                    Text(
+                        text = "Left / Right Switch Active ($safeSplitPct/$passiveSplitPct)  ·  OK Play / Pause  ·  Down Menu",
+                        color = Color.White.copy(alpha = hintAlpha),
+                        fontSize = 11.5.sp,
                         modifier = Modifier
+                            .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .weight(0.44f)
-                            .fillMaxWidth()
-                            .background(canvasBg)
-                    ) {
-                        val step1Meta = "${activeSlotCh.playlistName} · $activeSlotCat" +
-                            if (activeSlotEpg != null) " · ${activeSlotEpg.now.title} (${CatalogData.formatTimeRange(activeSlotEpg.now.startMs, activeSlotEpg.now.stopMs)})"
-                            else ""
-                        val step1Hint = if (activeSlotEpg == null && showRemoteHints) {
-                            " · Up: hide menu · Down: ${modeTitle(modeForStep(2))}"
-                        } else null
-                        val stripTitle = when (activeMode) {
-                            "recent" -> "Recent Channels"
-                            "frequent" -> "Most Frequently Watched"
-                            "favorite" -> "Favorite Channels"
-                            "category" -> "Category · $stripCategory"
-                            "all" -> "All Channels · $currentEffectiveCategory (${inCategoryIdx + 1}/${currentCategoryChannels.size.coerceAtLeast(1)})"
-                            else -> ""
-                        }
-                        val stripMeta = if (isConfirmStripNav) {
-                            "${cursorStripIdx + 1}/${activeStripChannels.size}"
-                        } else {
-                            "${activeStripIdx + 1}/${activeStripChannels.size}"
-                        }
-                        val stripHint = if (showRemoteHints) {
-                            if (isConfirmStripNav) {
-                                " · ← / → move · OK to play"
-                            } else {
-                                when (activeMode) {
-                                    "recent" -> " · ← prev · → next"
-                                    "category" -> " · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
-                                    else -> " · ← / → switch"
-                                }
-                            }
-                        } else null
-                        PlayerBottomOverlay(
-                            downStep = downStep,
-                            syncPanelOpen = syncPanelOpen,
-                            multiViewMode = multiViewMode,
-                            currentChannel = activeSlotCh,
-                            currentSyncMs = currentSyncMs,
-                            syncStatusMsg = syncStatusMsg,
-                            syncAutoFocus = syncAutoFocus,
-                            firstControlFocus = firstControlFocus,
-                            isPlaying = !pausedSlots.getOrElse(focusedSlot) { false },
-                            isFav = favoriteIds.contains(activeSlotCh.id),
-                            epgProgress = activeSlotEpg?.progressFraction,
-                            step1Meta = step1Meta,
-                            step1Hint = step1Hint,
-                            activeMode = activeMode,
-                            stripTitle = stripTitle,
-                            stripMeta = stripMeta,
-                            stripHint = stripHint,
-                            showRemoteHints = showRemoteHints,
-                            remoteHintsAlpha = hintAlpha,
-                            stripChannels = activeStripChannels,
-                            activeStripIdx = activeStripIdx,
-                            highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
-                            activeStripLastIndex = activeStripChannels.lastIndex,
-                            watchCounts = watchCounts,
-                            favoriteIds = favoriteIds,
-                            epgMap = epgMap,
-                            displayCategoryMap = displayCategoryMap,
-                            brandByChannelId = brandByChannelId,
-                            stripRowState = stripRowState,
-                            safeStep2Mode = safeStep2Mode,
-                            safeStep3Mode = safeStep3Mode,
-                            safeStep4Mode = safeStep4Mode,
-                            accent = accent,
-                            onAutoSyncReset = {
-                                applySyncOffsetForCurrentChannel(0, "Auto-synced live stream. Fine-tune if still off.")
-                                runCatching {
-                                    activePlayer?.let { p ->
-                                        p.seekToDefaultPosition()
-                                        p.prepare()
-                                        p.playWhenReady = true
-                                    }
-                                }
-                            },
-                            onAdjustSync = { delta ->
-                                val next = (currentSyncMs + delta).coerceIn(-2000, 2000)
-                                val msg = when {
-                                    next > 0 -> "Audio delayed +${next}ms for this channel."
-                                    next == 0 -> "Reset sync to 0ms for this channel."
-                                    else -> "Saved ${next}ms for this channel. On live TV, try Auto Sync or Audio +ms."
-                                }
-                                applySyncOffsetForCurrentChannel(next, msg)
-                            },
-                            onResetSync = {
-                                applySyncOffsetForCurrentChannel(0, "Reset sync to 0ms for this channel.")
-                            },
-                            onDoneSync = {
-                                syncPanelOpen = false
-                                interactionTick++
-                                scope.launch {
-                                    withFrameNanos { }
-                                    runCatching { firstControlFocus.requestFocus() }
-                                }
-                            },
-                            onTogglePlay = {
-                                toggleActiveSlotPause()
-                                interactionTick++
-                            },
-                            onToggleDualScreen = {
-                                toggleDualScreenMode()
-                            },
-                            onToggleSyncPanel = {
-                                syncPanelOpen = !syncPanelOpen
-                                interactionTick++
-                            },
-                            onToggleFavorite = {
-                                onToggleFavorite(activeSlotCh.id)
-                                interactionTick++
-                            },
-                            onHideChannel = { hideCurrentAndGoNext() },
-                            onClose = onClose,
-                            onSelectStripChannel = { ch, globalIdx ->
-                                browseStripIdx = globalIdx
-                                val clickDir = if (globalIdx < activeStripIdx) -1 else 1
-                                switchToChannel(
-                                    ch,
-                                    keepStep = downStep,
-                                    showToastIfHidden = false,
-                                    updateTapeFromJump = activeMode != "recent",
-                                    direction = clickDir,
-                                    sourceMode = activeMode,
-                                    sourceCategory = if (activeMode == "all") {
-                                        CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
-                                    } else {
-                                        stripCategory
-                                    }
-                                )
-                            },
-                            onSelectStep = { stepNum ->
-                                transitionStep(stepNum)
-                                interactionTick++
-                            },
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
-                    }
                 }
             }
         } else {
@@ -2122,6 +2143,12 @@ fun IptvPlayerScreen(
                     playerHolder.playerView = view
                     if (view.player !== activePlayer) {
                         view.player = activePlayer
+                    }
+                },
+                onRelease = { view ->
+                    runCatching { view.player = null }
+                    if (playerHolder.playerView === view) {
+                        playerHolder.playerView = null
                     }
                 },
                 modifier = Modifier
@@ -2243,15 +2270,32 @@ fun IptvPlayerScreen(
             )
         }
 
-        // Stepped Bottom Overlay for single-screen mode (Multi-View renders its menu in the fixed lower zone above)
-        if (multiViewMode == 1 && downStep > 0) {
+        // Identical floating transparent 4-step bottom overlay across 1-Screen and 2-Screen
+        if (downStep > 0) {
             val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
             val screenPrefix = if (multiViewMode > 1) "Screen ${focusedSlot + 1} · " else ""
-            val menuDisplayChannel = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
-            val step1Meta = screenPrefix + "${menuDisplayChannel.playlistName} · $currentEffectiveCategory" +
-                if (epg != null && multiViewMode == 1) " · ${epg.now.title} (${CatalogData.formatTimeRange(epg.now.startMs, epg.now.stopMs)})"
-                else ""
-            val step1Hint = if ((epg == null || multiViewMode != 1) && showRemoteHints) {
+            val menuDisplayChannel = if (multiViewMode > 1) {
+                multiViewSlots.getOrNull(focusedSlot) ?: currentChannel
+            } else {
+                currentChannel
+            }
+            val menuDisplayCategory = CatalogData.effectiveCategory(menuDisplayChannel, displayCategoryMap, brandByChannelId)
+            val menuDisplayEpg = CatalogData.findEpgSnapshot(menuDisplayChannel, epgMap)
+            val menuDisplayFav = favoriteIds.contains(menuDisplayChannel.id)
+            val menuDisplayPlaying = if (multiViewMode > 1) {
+                !pausedSlots.getOrElse(focusedSlot) { false }
+            } else {
+                isPlaying
+            }
+            val menuDisplaySyncMs = (syncOffsets[menuDisplayChannel.id] ?: 0).coerceIn(-2000, 2000)
+
+            val step1Meta = screenPrefix + "${menuDisplayChannel.playlistName} · $menuDisplayCategory" +
+                if (menuDisplayEpg != null) {
+                    " · ${menuDisplayEpg.now.title} (${CatalogData.formatTimeRange(menuDisplayEpg.now.startMs, menuDisplayEpg.now.stopMs)})"
+                } else {
+                    ""
+                }
+            val step1Hint = if (menuDisplayEpg == null && showRemoteHints) {
                 " · Up: hide · Down: ${modeTitle(modeForStep(2))}"
             } else null
 
@@ -2285,13 +2329,13 @@ fun IptvPlayerScreen(
                 syncPanelOpen = syncPanelOpen,
                 multiViewMode = multiViewMode,
                 currentChannel = menuDisplayChannel,
-                currentSyncMs = currentSyncMs,
+                currentSyncMs = menuDisplaySyncMs,
                 syncStatusMsg = syncStatusMsg,
                 syncAutoFocus = syncAutoFocus,
                 firstControlFocus = firstControlFocus,
-                isPlaying = isPlaying,
-                isFav = isFav,
-                epgProgress = epg?.progressFraction,
+                isPlaying = menuDisplayPlaying,
+                isFav = menuDisplayFav,
+                epgProgress = menuDisplayEpg?.progressFraction,
                 step1Meta = step1Meta,
                 step1Hint = step1Hint,
                 activeMode = activeMode,
@@ -2315,26 +2359,58 @@ fun IptvPlayerScreen(
                 safeStep4Mode = safeStep4Mode,
                 accent = accent,
                 onAutoSyncReset = {
-                    applySyncOffsetForCurrentChannel(0, "Auto-synced live stream. Fine-tune if still off.")
-                    runCatching {
-                        activePlayer?.let { p ->
-                            p.seekToDefaultPosition()
-                            p.prepare()
-                            p.playWhenReady = true
+                    if (multiViewMode == 2) {
+                        onSetSyncOffset(menuDisplayChannel.id, 0)
+                        showSyncToast("Auto-synced live stream. Fine-tune if still off.")
+                        interactionTick++
+                        runCatching {
+                            playerHolder.dualSlotPlayers.getOrNull(focusedSlot)?.let { p ->
+                                playerHolder.playerAudioDelayMap[p]?.setDelayMs(0)
+                                p.seekToDefaultPosition()
+                                p.prepare()
+                                p.playWhenReady = true
+                            }
+                        }
+                    } else {
+                        applySyncOffsetForCurrentChannel(0, "Auto-synced live stream. Fine-tune if still off.")
+                        runCatching {
+                            activePlayer?.let { p ->
+                                p.seekToDefaultPosition()
+                                p.prepare()
+                                p.playWhenReady = true
+                            }
                         }
                     }
                 },
                 onAdjustSync = { delta ->
-                    val next = (currentSyncMs + delta).coerceIn(-2000, 2000)
+                    val next = (menuDisplaySyncMs + delta).coerceIn(-2000, 2000)
                     val msg = when {
                         next > 0 -> "Audio delayed +${next}ms for this channel."
                         next == 0 -> "Reset sync to 0ms for this channel."
                         else -> "Saved ${next}ms for this channel. On live TV, try Auto Sync or Audio +ms."
                     }
-                    applySyncOffsetForCurrentChannel(next, msg)
+                    if (multiViewMode == 2) {
+                        onSetSyncOffset(menuDisplayChannel.id, next)
+                        playerHolder.dualSlotPlayers.getOrNull(focusedSlot)?.let { p ->
+                            playerHolder.playerAudioDelayMap[p]?.setDelayMs(next.coerceAtLeast(0))
+                        }
+                        showSyncToast(msg)
+                        interactionTick++
+                    } else {
+                        applySyncOffsetForCurrentChannel(next, msg)
+                    }
                 },
                 onResetSync = {
-                    applySyncOffsetForCurrentChannel(0, "Reset sync to 0ms for this channel.")
+                    if (multiViewMode == 2) {
+                        onSetSyncOffset(menuDisplayChannel.id, 0)
+                        playerHolder.dualSlotPlayers.getOrNull(focusedSlot)?.let { p ->
+                            playerHolder.playerAudioDelayMap[p]?.setDelayMs(0)
+                        }
+                        showSyncToast("Reset sync to 0ms for this channel.")
+                        interactionTick++
+                    } else {
+                        applySyncOffsetForCurrentChannel(0, "Reset sync to 0ms for this channel.")
+                    }
                 },
                 onDoneSync = {
                     syncPanelOpen = false
@@ -2345,7 +2421,11 @@ fun IptvPlayerScreen(
                     }
                 },
                 onTogglePlay = {
-                    activePlayer?.let { it.playWhenReady = !it.playWhenReady }
+                    if (multiViewMode == 2) {
+                        toggleActiveSlotPause()
+                    } else {
+                        activePlayer?.let { it.playWhenReady = !it.playWhenReady }
+                    }
                     interactionTick++
                 },
                 onToggleDualScreen = {
@@ -2356,7 +2436,7 @@ fun IptvPlayerScreen(
                     interactionTick++
                 },
                 onToggleFavorite = {
-                    onToggleFavorite(currentChannel.id)
+                    onToggleFavorite(menuDisplayChannel.id)
                     interactionTick++
                 },
                 onHideChannel = { hideCurrentAndGoNext() },

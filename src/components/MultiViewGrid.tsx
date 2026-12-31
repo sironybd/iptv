@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import Hls, { type ErrorData } from 'hls.js';
 import { Pause, RotateCw } from 'lucide-react';
 import {
   formatTimeRange,
@@ -11,6 +11,40 @@ import {
 import type { EpgMap, IptvChannel } from '../types/iptv';
 
 export type MultiViewMode = 1 | 2;
+
+type HlsHandlerPair = {
+  onParsed: () => void;
+  onError: (event: string, data: ErrorData) => void;
+};
+
+const hlsHandlerRegistry = new WeakMap<Hls, HlsHandlerPair>();
+
+export function bindManagedHlsListeners(
+  hls: Hls,
+  onParsed: () => void,
+  onError: (event: string, data: ErrorData) => void
+) {
+  const prev = hlsHandlerRegistry.get(hls);
+  if (prev) {
+    hls.off(Hls.Events.MANIFEST_PARSED, prev.onParsed);
+    hls.off(Hls.Events.ERROR, prev.onError);
+  }
+  hlsHandlerRegistry.set(hls, { onParsed, onError });
+  hls.on(Hls.Events.MANIFEST_PARSED, onParsed);
+  hls.on(Hls.Events.ERROR, onError);
+}
+
+export function clearManagedHlsListeners(hls: Hls | null | undefined) {
+  if (!hls) return;
+  const prev = hlsHandlerRegistry.get(hls);
+  if (prev) {
+    hls.off(Hls.Events.MANIFEST_PARSED, prev.onParsed);
+    hls.off(Hls.Events.ERROR, prev.onError);
+    hlsHandlerRegistry.delete(hls);
+  }
+}
+
+export type DualSlotClaimFn = (expectedId: string, expectedUrl: string) => Hls | null;
 
 interface DualViewColumnProps {
   channel: IptvChannel;
@@ -26,6 +60,8 @@ interface DualViewColumnProps {
   incognito: boolean;
   volume: number;
   style: React.CSSProperties;
+  consumeAdoptedHls?: (slotIndex: number, channelId: string, streamUrl: string) => Hls | null;
+  registerSlotHandoff?: (slotIndex: number, claimFn: DualSlotClaimFn | null) => void;
   onTap: (slotIndex: number) => void;
 }
 
@@ -43,13 +79,49 @@ function DualViewColumn({
   incognito,
   volume,
   style,
+  consumeAdoptedHls,
+  registerSlotHandoff,
   onTap,
 }: DualViewColumnProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const adoptedOutRef = useRef(false);
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const consumeAdoptedHlsRef = useRef(consumeAdoptedHls);
+  consumeAdoptedHlsRef.current = consumeAdoptedHls;
+  const registerSlotHandoffRef = useRef(registerSlotHandoff);
+  registerSlotHandoffRef.current = registerSlotHandoff;
   const [buffering, setBuffering] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Allow Single-Screen mode to reclaim this live Hls instance cleanly with zero re-buffering
+  useEffect(() => {
+    const reg = registerSlotHandoffRef.current;
+    const claimFn: DualSlotClaimFn = (expectedId, expectedUrl) => {
+      const hls = hlsRef.current;
+      if (!hls) return null;
+      if (channelRef.current.id !== expectedId || channelRef.current.streamUrl !== expectedUrl) {
+        return null;
+      }
+      adoptedOutRef.current = true;
+      clearManagedHlsListeners(hls);
+      try {
+        hls.detachMedia();
+      } catch {
+        // Ignore detach errors
+      }
+      hlsRef.current = null;
+      return hls;
+    };
+    reg?.(slotIndex, claimFn);
+    return () => {
+      registerSlotHandoffRef.current?.(slotIndex, null);
+    };
+  }, [slotIndex]);
 
   // Instant mute/unmute without reloading the stream
   useEffect(() => {
@@ -70,17 +142,21 @@ function DualViewColumn({
     }
   }, [isPaused]);
 
-  // Persistent HLS lifecycle — only restarts when this slot's channel actually changes or user retries
+  // Persistent HLS lifecycle — adopts live Hls on 1->2 when matching and only restarts if channel changes
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    adoptedOutRef.current = false;
 
     const cleanup = () => {
       if (hlsRef.current) {
-        try {
-          hlsRef.current.destroy();
-        } catch {
-          // Ignore teardown errors
+        clearManagedHlsListeners(hlsRef.current);
+        if (!adoptedOutRef.current) {
+          try {
+            hlsRef.current.destroy();
+          } catch {
+            // Ignore teardown errors
+          }
         }
         hlsRef.current = null;
       }
@@ -94,7 +170,6 @@ function DualViewColumn({
     };
 
     cleanup();
-    setBuffering(true);
     setErrorMsg(null);
     video.muted = !hasAudio;
     video.volume = hasAudio ? volume : 0;
@@ -106,9 +181,53 @@ function DualViewColumn({
       src.toLowerCase().startsWith('http://');
     const looksLikeHls = /\.m3u8(\?|$)/i.test(src) || src.includes('/hls/') || src.includes('index.m3u8');
 
+    const attachErrorAndParsed = (hls: Hls) => {
+      bindManagedHlsListeners(
+        hls,
+        () => {
+          setBuffering(false);
+          if (!isPausedRef.current) video.play().catch(() => {});
+        },
+        (_evt, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            cleanup();
+            setBuffering(false);
+            setErrorMsg(
+              isMixedContent
+                ? 'HTTP stream blocked on HTTPS preview'
+                : 'Stream offline or blocked'
+            );
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            cleanup();
+            setBuffering(false);
+            setErrorMsg('Cannot play in browser');
+          }
+        }
+      );
+    };
+
+    const adoptedHls =
+      reloadKey === 0 ? consumeAdoptedHlsRef.current?.(slotIndex, channel.id, src) ?? null : null;
+
+    if (adoptedHls) {
+      hlsRef.current = adoptedHls;
+      setBuffering(false);
+      attachErrorAndParsed(adoptedHls);
+      adoptedHls.attachMedia(video);
+      if (!isPausedRef.current) {
+        video.play().catch(() => {});
+      }
+      return cleanup;
+    }
+
+    setBuffering(true);
+
     const startNative = () => {
       video.src = src;
-      if (!isPaused) {
+      if (!isPausedRef.current) {
         video.play().catch(() => setBuffering(false));
       } else {
         setBuffering(false);
@@ -125,32 +244,9 @@ function DualViewColumn({
         maxMaxBufferLength: 16,
       });
       hlsRef.current = hls;
+      attachErrorAndParsed(hls);
       hls.loadSource(src);
       hls.attachMedia(video);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setBuffering(false);
-        if (!isPaused) video.play().catch(() => {});
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          cleanup();
-          setBuffering(false);
-          setErrorMsg(
-            isMixedContent
-              ? 'HTTP stream blocked on HTTPS preview'
-              : 'Stream offline or blocked'
-          );
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else {
-          cleanup();
-          setBuffering(false);
-          setErrorMsg('Cannot play in browser');
-        }
-      });
     } else if (video.canPlayType('application/vnd.apple.mpegurl') || !looksLikeHls) {
       startNative();
     } else {
@@ -326,6 +422,8 @@ interface DualViewStageProps {
   incognito: boolean;
   volume: number;
   splitActivePct?: number;
+  consumeAdoptedHls?: (slotIndex: number, channelId: string, streamUrl: string) => Hls | null;
+  registerSlotHandoff?: (slotIndex: number, claimFn: DualSlotClaimFn | null) => void;
   onTapTile: (slotIndex: number) => void;
 }
 
@@ -341,6 +439,8 @@ export function DualViewStage({
   incognito,
   volume,
   splitActivePct = 70,
+  consumeAdoptedHls,
+  registerSlotHandoff,
   onTapTile,
 }: DualViewStageProps) {
   const safeSlots = slots.length >= 2 ? slots.slice(0, 2) : slots.length === 1 ? [slots[0], slots[0]] : [];
@@ -382,6 +482,8 @@ export function DualViewStage({
               incognito={incognito}
               volume={volume}
               style={posStyle}
+              consumeAdoptedHls={consumeAdoptedHls}
+              registerSlotHandoff={registerSlotHandoff}
               onTap={onTapTile}
             />
           );

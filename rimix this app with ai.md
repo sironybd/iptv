@@ -47,8 +47,8 @@ In **Settings → Player & Remote**, choose how **Left / Right** behaves inside 
 ### 6. Dual-Screen Multi-View: Customizable `50/50`–`90/10` Split
 Works in **both** the **Main Profile** and the **Private Profile**!
 - Open **Step 1** while watching and click the **direct Split-Screen icon** (no extra popup menu!).
-  - From **1 Screen**, it immediately opens **2 Screens** (default **`70/30`** split).
-  - From **2 Screens**, clicking the **Single-Screen icon** expands the active channel to Full Screen and **stops the other channel in the background** to save RAM and battery.
+  - From **1 Screen**, it immediately opens **2 Screens** (default **`70/30`** split) while handing off your running channel **with zero re-buffering** and loading only the second channel.
+  - From **2 Screens**, clicking the **Single-Screen icon** expands the active channel to Full Screen **without re-buffering** and **stops only the other channel in the background** to save RAM and battery.
 - **Active Stays Big on Its Own Side (Default `70/30` ↔ `30/70`, Customizable `50%–90%`)**:
   - In **Settings → Player & Remote → Dual-Screen split ratio**, adjust the active screen width from **`50%` to `90%`** in **`1%` steps** (e.g., `71/29`) using `-5%`, `-1%`, `+1%`, `+5%`, and `Reset 70/30`.
   - When the left channel is active, the layout is **`N%` Left / `(100−N)%` Right**.
@@ -57,11 +57,11 @@ Works in **both** the **Main Profile** and the **Private Profile**!
 - **Simple Remote Rules & Optional Hints**:
   - **`Left / Right`** switches the active screen (`70/30` ↔ `30/70` or your custom ratio) and audio with zero buffering.
   - **`OK` (or `Space` on Web)** pauses or resumes the active channel (shows a clean centered pause icon on that frame).
-  - **`Down`** opens the **exact same compact icon-only 4-step menu** used in single-screen mode so you can control or swap **only that active screen**.
+  - **`Down`** opens the **exact same floating transparent 4-step menu** used in single-screen mode right over the bottom edge so you can see the screens behind it and control or swap **only that active screen**.
   - In **Settings → Player & Remote → Remote hints**, show or hide button-key hints across the player, Dual-Screen bar, channel strips, and audio sync panel, and pick their opacity (default **On at 45%**, preset chips `25%`, `50%`, `75%`, `100%`).
 - **Coming Back From Full Screen Keeps Your New Channel**:
-  - Example: Watching **`a, b`** → open Step 1 → click the **1-Screen icon** on **`a`** (channel `b` stops completely in the background) → switch to channel **`f`**.
-  - Press **Back** (or click the **2-Screen icon** again) → returns to **`f, b`**! *(Swaps neatly if `f` was already on the other side.)*
+  - Example: Watching **`a, b`** → open Step 1 → click the **1-Screen icon** on **`a`** (zero re-buffering on `a`; channel `b` stops completely in the background) → switch to channel **`f`**.
+  - Press **Back** (or click the **2-Screen icon** again) → hands off `f` seamlessly with zero re-buffering to **`f, b`**! *(Swaps neatly if `f` was already on the other side.)*
   - Press **Back** again from 2 screens → exits the player cleanly.
 - **Separate Memory**: Main and Private profiles remember their own 2-channel pairs separately.
 - **Built for 2 GB TV Boxes**: Dual-Screen caps each stream at `720p` with a light `6 MB` buffer so your TV box stays smooth without freezing.
@@ -97,7 +97,7 @@ Please keep these things exactly the same unless I ask to change them:
 - The left sidebar stays closed until I press Left at the edge.
 - Switching channels loads quietly in the background with no black flash.
 - The 4-step Down menu works the same (Step 1 controls + Steps 2–4 smooth channel bars).
-- Dual-Screen Multi-View lets me watch 2 clean 16:9 channels in a customizable 50/50–90/10 split (default 70/30, adjustable in 1% steps) where the active screen stays big on its own side with zero buffering (no 1/2 or Audio badges inside the video frames), shows full details right below each video, uses OK for Play/Pause, Down for the exact same icon-only 4-step menu (with direct 1↔2 toggle icon), stops the passive channel when I click 1-Screen, restores my pair on Back keeping any new channel (a,b -> expand a -> f -> Back -> f,b), and exits on the next Back.
+- Dual-Screen Multi-View lets me watch 2 clean 16:9 channels in a customizable 50/50–90/10 split (default 70/30, adjustable in 1% steps) where the active screen stays big on its own side with zero buffering (no 1/2 or Audio badges inside the video frames), shows full details right below each video, uses OK for Play/Pause, Down for the exact same floating transparent 4-step menu over the bottom (with direct 1↔2 toggle icon), hands off the active stream across 1↔2 with zero re-buffering while stopping only the passive channel when I click 1-Screen, restores my pair on Back keeping any new channel (a,b -> expand a -> f -> Back -> f,b), and exits on the next Back.
 - Remote button hints default to On at 45% opacity and can be shown/hidden or adjusted (25%, 50%, 75%, 100%) in Settings → Player & Remote across the player, Dual-Screen, channel strips, and audio sync panel.
 - Main and Private profiles stay completely separate (including Multi-View slots).
 - Backup saves inside the app as "iptv-data-backup.json" and overwrites the old one to save space, while Restore still finds older backups too.
@@ -182,8 +182,8 @@ Native Google TV dark aesthetic with matte surfaces, hairline borders, and stadi
   - `CinemaHubScreens.kt` — Root `CinemaHubApp` UI composition, strict opt-in left sidebar rail, navigation router, `IptvPlayerScreen` wiring (full parity for Main & Profile 2), `SettingsScreen` wiring, and modal backup dialogs.
   - `HomeAndCatalogScreens.kt` — `HomeIptvScreen` (shelves, search bar, voice search, Hold-OK quick menu) and `FavoritesIptvScreen`.
   - `LiveTvAndSearchScreens.kt` — `PlaylistsIptvScreen`, `IncognitoWorkspaceScreen` (Profile 2), `SearchIptvScreen`, and `TvTextField` (click-to-activate keyboard).
-  - `DetailsAndPlayerScreens.kt` — `IptvPlayerScreen`: standby load-first-then-switch `PlayerHolder`, `ChannelAudioDelayProcessor`, 4-step Down controller, Step 1 `Multi-View` inline picker, `restoreMultiViewFromZoom()`, virtualized left-center `LazyRow` strips, same-channel vs directional loading indicators, and auto-skip error overlay.
-  - `MultiViewPlayer.kt` — Persistent 2-slot `DualViewStage` (`BoxWithConstraints` + stable `key(slotIdx)`), customizable `50/50`–`90/10` (default `70/30`) in-place split via `splitActivePct`, spotless 16:9 video frames with quiet centered Pause overlay when paused, per-column details below each video (`DualViewColumn`), `720p / 6 MB` per-slot ExoPlayer pool, per-tile audio muting, lifecycle pause/resume, isolated error/Retry overlay, and immediate `DisposableEffect` decoder release.
+  - `DetailsAndPlayerScreens.kt` — `IptvPlayerScreen`: standby load-first-then-switch `PlayerHolder`, `ChannelAudioDelayProcessor`, unified floating transparent 4-step Down overlay (`PlayerBottomOverlay`) shared across 1-Screen & 2-Screen, direct `1 ↔ 2` zero-buffer ExoPlayer handoff (`handoffActiveToDualSlot` / `reclaimDualSlotToSingle`), `restoreMultiViewFromZoom()`, virtualized left-center `LazyRow` strips, same-channel vs directional loading indicators, and auto-skip error overlay.
+  - `MultiViewPlayer.kt` — Persistent 2-slot `DualViewStage` (`BoxWithConstraints` + stable `key(slotIdx)`), customizable `50/50`–`90/10` (default `70/30`) in-place split via `splitActivePct`, external `ExoPlayer` adoption/surface-safe handoff for zero-buffer `1 ↔ 2` switching, spotless 16:9 video frames with quiet centered Pause overlay when paused, per-column details below each video (`DualViewColumn`), `720p / 6 MB` per-slot ExoPlayer pool, per-tile audio muting, lifecycle pause/resume, isolated error/Retry overlay, and guarded `DisposableEffect` decoder release.
   - `SettingsScreen.kt` — 4-tab Google TV settings interface (includes global **Dual-Screen split ratio** and **Remote hints** cards under `Player & Remote`).
   - `AppUpdatesCard.kt` — In-app update check / progress / install card inside `Settings → Profile & Data`.
   - `BackupDialogs.kt` — Modal Compose `Dialog` + `BackHandler` + `focusGroup()` for `BackupFolderPickerDialog` and `BackupFileChooserDialog` (prevents focus leaking to background or Back exiting the app).
@@ -193,8 +193,8 @@ Native Google TV dark aesthetic with matte surfaces, hairline borders, and stadi
 ### Web Preview (`src/`)
 - `src/App.tsx` — Root shell, Google TV sidebar rail, routing, keyboard/D-pad handlers.
 - `src/hooks/useIptvStore.ts` — Persistent store (`localStorage`), separate Standard & Incognito state, `playerStripNavMode`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `multiViewSlots` / `incMultiViewSlots` (`setMultiViewSlots`, cleared in `clearIncognitoAll`).
-- `src/components/WatchView.tsx` — TV-parity player view with unified icon-only Step 1 bar, HLS playback, 4-step controller, fixed-stride (`144px` + `10px` = `154px`) virtualized strip track with cancelable 180ms `easeOutCubic` `requestAnimationFrame` glide toward `(cursorStripIdx - 2) * 154`, direct 1-click `1 ↔ 2` toggle, `restoreMultiViewFromZoom()`, and global remote-hint visibility/opacity.
-- `src/components/MultiViewGrid.tsx` — Persistent 2-slot `DualViewStage` (`key={slotIdx}`) using CSS `left`/`width` repositioning for zero-buffer dynamic `splitActivePct` (`50/50`–`90/10`) flips, spotless 16:9 video frames with quiet centered Pause overlay, full per-column details below each video, and `hls.js` tuned with `capLevelToPlayerSize: true`.
+- `src/components/WatchView.tsx` — TV-parity player view with unified floating transparent 4-step bottom overlay (identical in 1-Screen & 2-Screen), HLS playback, zero-buffer `hls.js` `detachMedia`/`attachMedia` handoff across `1 ↔ 2`, fixed-stride (`144px` + `10px` = `154px`) virtualized strip track with cancelable 180ms `easeOutCubic` `requestAnimationFrame` glide toward `(cursorStripIdx - 2) * 154`, direct 1-click `1 ↔ 2` toggle, `restoreMultiViewFromZoom()`, and global remote-hint visibility/opacity.
+- `src/components/MultiViewGrid.tsx` — Persistent 2-slot `DualViewStage` (`key={slotIdx}`) using CSS `left`/`width` repositioning for zero-buffer dynamic `splitActivePct` (`50/50`–`90/10`) flips, `bindManagedHlsListeners` / `DualSlotClaimFn` zero-buffer `Hls` handoff, spotless 16:9 video frames with quiet centered Pause overlay, full per-column details below each video, and `hls.js` tuned with `capLevelToPlayerSize: true`.
 - `src/components/TvControls.tsx`, `SettingsView.tsx`, `IncognitoView.tsx`, `TvBackupDialogs.tsx`, `TvAppUpdatesCard.tsx`, `LiveTvView.tsx`, `PlaylistsView.tsx`, `SearchView.tsx`, `ChannelCard.tsx`, `ChannelShelf.tsx`.
 
 ---
@@ -260,13 +260,14 @@ Full parity in **Main** and **Profile 2** across both **Android TV APK** and **W
   - Both slot players stay mounted inside one persistent container keyed by slot index (`key(slotIdx)` in Compose `BoxWithConstraints`, `key={slotIdx}` in React `relative` container).
   - `focusedSlot == 0`: Left = `N%`, Right = `(100−N)%`. `focusedSlot == 1`: Left = `(100−N)%`, Right = `N%`.
   - Flipping `Left / Right` only repositions/resizes existing live players — **never unmounts, recreates, or re-buffers either stream**.
-- **Spotless Video Tiles + Per-Column Details Below Each Video**:
+- **Spotless Video Tiles + Identical Floating Transparent 4-Step Menu**:
   - **Inside the 16:9 video frame**: NO `1`/`2` badge and NO `Audio` pill. Only a crisp focus border, a quiet top-left corner buffering spinner while loading, a quiet centered Pause icon when paused, and an isolated error/Retry overlay on failure.
   - **Directly beneath each video**: its own column displaying **Logo, Channel Name, Category (`· Audio` inline in accent color when active, `· Paused` when paused), Live EPG Show + Time Range, and Slim Progress Bar**.
-  - When `downStep > 0`: Dual-Screen stage sits in fixed upper `56%` height; the **exact same `PlayerBottomOverlay`** (icon-only Step 1 bar + Steps 2–4 strips) occupies fixed lower `44%` height targeting `focusedSlot`.
-- **Background-Stopped Expand (`2 → 1`) & Return**:
-  - Clicking the **1-Screen icon** in Step 1 runs `zoomIntoMultiTile(focusedSlot)`: saves `zoomReturnState` (pair + active slot), releases the passive decoder completely (zero background playback/RAM waste), and expands the active channel to Full Screen.
-  - Pressing **`Back` / `Escape`** (or clicking the **2-Screen icon**) runs `restoreMultiViewFromZoom()`, replacing the expanded slot with the current channel (`a, b` → expand `a` → zap to `f` → Back → **`f, b`**, swapping if duplicate) and clearing `zoomReturnState`.
+  - When `downStep > 0`: Dual-Screen tiles stay full-height and per-column details temporarily hide (`showDetails = !menuOpen`) while the **exact same floating transparent `PlayerBottomOverlay` / scrim overlay** floats cleanly over the bottom edge identically to Single-Screen mode targeting `focusedSlot`.
+- **Zero-Buffer `1 ↔ 2` Active Stream Handoff & Background-Stopped Passive Decoder**:
+  - **1 → 2 (`enterMultiViewMode(2)` / `restoreMultiViewFromZoom()`)**: Detaches the running active `ExoPlayer` (Android) or `Hls` instance (Web) from Single-Screen (`playerView.player = null` / `hls.detachMedia()`), adopts it straight into Dual-Screen's target slot without calling `stop()`/`prepare()`/`loadSource()`, and starts ONLY the second passive channel.
+  - **2 → 1 (`zoomIntoMultiTile(focusedSlot)` / `enterMultiViewMode(1)`)**: Saves `zoomReturnState` (pair + active slot), stops & releases **only the passive decoder**, detaches the Dual-Screen `PlayerView` / `hls` from the active tile, and hands the live `ExoPlayer` (unless audio-delay sink rebuild is needed) or `Hls` instance directly into Single-Screen's active slot — zero re-buffering on expand.
+  - Pressing **`Back` / `Escape`** (or clicking the **2-Screen icon**) runs `restoreMultiViewFromZoom()`, handing off `currentChannel` seamlessly back to Dual-Screen (`a, b` → expand `a` → zap to `f` → Back → **`f, b`**, swapping if duplicate) and clearing `zoomReturnState`.
   - Pressing **`Back` / `Escape`** again from 2 screens exits the player cleanly.
 - **Audio Focus & Per-Slot Pause**:
   - Only `focusedSlot` is unmuted (`volume = 1f`); the passive slot stays muted (`volume = 0f`).

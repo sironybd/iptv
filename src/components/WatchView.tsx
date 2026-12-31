@@ -22,7 +22,13 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { DualViewStage, type MultiViewMode } from './MultiViewGrid';
+import {
+  DualViewStage,
+  bindManagedHlsListeners,
+  clearManagedHlsListeners,
+  type DualSlotClaimFn,
+  type MultiViewMode,
+} from './MultiViewGrid';
 import {
   MAX_RECENT_DISPLAY,
   type BrandGroup,
@@ -127,6 +133,18 @@ export function WatchView({
   const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
   const loadedChannelIdsRef = useRef<[string, string]>(['', '']);
   const skipEffectForChannelIdRef = useRef<string | null>(null);
+  const pendingAdoptToDualRef = useRef<{
+    slotIndex: number;
+    channelId: string;
+    streamUrl: string;
+    hls: Hls;
+  } | null>(null);
+  const pendingAdoptToSingleRef = useRef<{
+    channelId: string;
+    streamUrl: string;
+    hls: Hls;
+  } | null>(null);
+  const dualSlotClaimRef = useRef<[DualSlotClaimFn | null, DualSlotClaimFn | null]>([null, null]);
   const preloadTokenRef = useRef(0);
   const preloadTimeoutRef = useRef<number | null>(null);
   const hasPlayedOnceRef = useRef(false);
@@ -359,26 +377,98 @@ export function WatchView({
     });
   };
 
+  const handoffSingleToDual = (targetSlotIdx: number, targetChannel: IptvChannel) => {
+    cancelPendingSwitch();
+    const curSlot = activeSlotRef.current;
+    const curHls = getSlotHls(curSlot);
+    const canReuse =
+      Boolean(curHls) &&
+      !errorMsg &&
+      loadedChannelIdsRef.current[curSlot] === targetChannel.id &&
+      (curHls!.levels?.length ?? 0) > 0;
+    if (pendingAdoptToDualRef.current?.hls && pendingAdoptToDualRef.current.hls !== curHls) {
+      clearManagedHlsListeners(pendingAdoptToDualRef.current.hls);
+      try {
+        pendingAdoptToDualRef.current.hls.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+      pendingAdoptToDualRef.current = null;
+    }
+    if (canReuse && curHls) {
+      clearManagedHlsListeners(curHls);
+      try {
+        curHls.detachMedia();
+      } catch {
+        // Ignore detach errors
+      }
+      setSlotHls(curSlot, null);
+      loadedChannelIdsRef.current[curSlot] = '';
+      pendingAdoptToDualRef.current = {
+        slotIndex: targetSlotIdx,
+        channelId: targetChannel.id,
+        streamUrl: targetChannel.streamUrl,
+        hls: curHls,
+      };
+    } else {
+      pendingAdoptToDualRef.current = null;
+    }
+    teardownSlot(0);
+    teardownSlot(1);
+  };
+
+  const claimDualSlotForSingle = (slotIdx: number, target: IptvChannel) => {
+    const safeIdx = slotIdx === 1 ? 1 : 0;
+    const claimed = dualSlotClaimRef.current[safeIdx]?.(target.id, target.streamUrl) ?? null;
+    if (pendingAdoptToSingleRef.current?.hls && pendingAdoptToSingleRef.current.hls !== claimed) {
+      clearManagedHlsListeners(pendingAdoptToSingleRef.current.hls);
+      try {
+        pendingAdoptToSingleRef.current.hls.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    pendingAdoptToSingleRef.current = claimed
+      ? { channelId: target.id, streamUrl: target.streamUrl, hls: claimed }
+      : null;
+  };
+
+  const consumeAdoptedDualHls = (slotIndex: number, channelId: string, streamUrl: string): Hls | null => {
+    const pending = pendingAdoptToDualRef.current;
+    if (!pending) return null;
+    if (pending.slotIndex === slotIndex && pending.channelId === channelId && pending.streamUrl === streamUrl) {
+      pendingAdoptToDualRef.current = null;
+      return pending.hls;
+    }
+    return null;
+  };
+
+  const registerDualSlotHandoff = (slotIndex: number, claimFn: DualSlotClaimFn | null) => {
+    const safeIdx = slotIndex === 1 ? 1 : 0;
+    dualSlotClaimRef.current[safeIdx] = claimFn;
+  };
+
   const enterMultiViewMode = (nextMode: MultiViewMode) => {
     setSyncPanelOpen(false);
     const clamped: MultiViewMode = nextMode === 2 ? 2 : 1;
     if (clamped === 1) {
-      const activeCh = multiViewMode > 1 ? multiViewSlots[focusedSlot] ?? channel : channel;
+      const safeIdx = focusedSlot === 1 ? 1 : 0;
+      const activeCh = multiViewMode > 1 ? multiViewSlots[safeIdx] ?? channel : channel;
+      if (multiViewMode > 1) {
+        claimDualSlotForSingle(safeIdx, activeCh);
+      }
       setMultiViewMode(1);
       setPausedSlots([false, false]);
       setZoomReturn(null);
       if (activeCh.id !== channel.id) {
+        keepStepOnSwitchRef.current = { step: 0, fromTape: false };
         onSelectChannel(activeCh);
-      } else {
-        setReloadNonce((n) => n + 1);
       }
       return;
     }
     const baseChannel = multiViewMode > 1 ? multiViewSlots[focusedSlot] ?? channel : channel;
     const filled = buildAutoFilledSlots(baseChannel, 2);
-    cancelPendingSwitch();
-    teardownSlot(0);
-    teardownSlot(1);
+    handoffSingleToDual(0, baseChannel);
     setBuffering(false);
     setErrorMsg(null);
     setMultiViewSlots(filled);
@@ -396,6 +486,7 @@ export function WatchView({
     setFocusedSlot(safeIdx);
     const target = multiViewSlots[safeIdx] ?? channel;
     if (multiViewMode === 2) {
+      claimDualSlotForSingle(safeIdx, target);
       setZoomReturn({
         mode: 2,
         slots: multiViewSlots.slice(0, 2),
@@ -406,9 +497,8 @@ export function WatchView({
     setPausedSlots([false, false]);
     setDownStep(0);
     if (target.id !== channel.id) {
+      keepStepOnSwitchRef.current = { step: 0, fromTape: false };
       onSelectChannel(target);
-    } else {
-      setReloadNonce((n) => n + 1);
     }
   };
 
@@ -434,9 +524,7 @@ export function WatchView({
     } else {
       nextSlots[targetIdx] = channel;
     }
-    cancelPendingSwitch();
-    teardownSlot(0);
-    teardownSlot(1);
+    handoffSingleToDual(targetIdx, channel);
     setMultiViewSlots(nextSlots);
     setFocusedSlot(targetIdx);
     setPausedSlots([false, false]);
@@ -457,8 +545,9 @@ export function WatchView({
   };
 
   const handleAdjustSync = (nextMs: number) => {
+    const targetCh = (multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel;
     const clamped = Math.max(-2000, Math.min(2000, Math.round(nextMs)));
-    onSetSyncOffset?.(channel.id, clamped);
+    onSetSyncOffset?.(targetCh.id, clamped);
     bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
     if (clamped === 0) showSyncToast('Reset sync to 0ms for this channel.');
     else if (clamped > 0) showSyncToast(`Audio delayed +${clamped}ms for this channel.`);
@@ -466,24 +555,27 @@ export function WatchView({
   };
 
   const handleAutoSync = () => {
-    onSetSyncOffset?.(channel.id, 0);
+    const targetCh = (multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel;
+    onSetSyncOffset?.(targetCh.id, 0);
     videoDelayFramesRef.current = [];
-    applyAudioDelayToVideo(getActiveVideo(), 0);
-    const hls = getSlotHls(activeSlotRef.current);
-    const video = getActiveVideo();
-    try {
-      if (hls && typeof hls.liveSyncPosition === 'number' && Number.isFinite(hls.liveSyncPosition) && hls.liveSyncPosition > 0 && video) {
-        video.currentTime = hls.liveSyncPosition;
-        hls.startLoad();
-      } else if (video && video.seekable && video.seekable.length > 0) {
-        const edge = video.seekable.end(video.seekable.length - 1);
-        if (Number.isFinite(edge) && edge > 0) {
-          video.currentTime = Math.max(0, edge - 1);
+    if (multiViewMode === 1) {
+      applyAudioDelayToVideo(getActiveVideo(), 0);
+      const hls = getSlotHls(activeSlotRef.current);
+      const video = getActiveVideo();
+      try {
+        if (hls && typeof hls.liveSyncPosition === 'number' && Number.isFinite(hls.liveSyncPosition) && hls.liveSyncPosition > 0 && video) {
+          video.currentTime = hls.liveSyncPosition;
+          hls.startLoad();
+        } else if (video && video.seekable && video.seekable.length > 0) {
+          const edge = video.seekable.end(video.seekable.length - 1);
+          if (Number.isFinite(edge) && edge > 0) {
+            video.currentTime = Math.max(0, edge - 1);
+          }
         }
+        if (video) void video.play().catch(() => {});
+      } catch {
+        // Ignore seek restrictions on non-seekable live streams
       }
-      if (video) void video.play().catch(() => {});
-    } catch {
-      // Ignore seek restrictions on non-seekable live streams
     }
     bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
     showSyncToast('Auto-synced live stream. Fine-tune below if still off.');
@@ -796,6 +888,7 @@ export function WatchView({
   const teardownSlot = (slot: 0 | 1) => {
     const hls = getSlotHls(slot);
     if (hls) {
+      clearManagedHlsListeners(hls);
       try {
         hls.destroy();
       } catch {
@@ -874,27 +967,28 @@ export function WatchView({
       hls.loadSource(src);
       hls.attachMedia(video);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (!options.mutedMode) setBuffering(false);
-        video.play().catch(() => {});
-        // For native active playback we clear spinner right away; preload waits for canplay/playing
-      });
-
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          teardownSlot(slot);
-          const msg = isMixedContent
-            ? 'This stream uses plain HTTP while the preview is HTTPS. Open it directly in the Android TV app or VLC.'
-            : 'Your browser blocked this stream (CORS, geo-restriction, or BDIX network). It plays directly on the Android TV APK.';
-          options.onError?.(msg);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else {
-          teardownSlot(slot);
-          options.onError?.('Stream format could not be decoded in this browser. Try opening it in the Android TV app.');
+      bindManagedHlsListeners(
+        hls,
+        () => {
+          if (!options.mutedMode) setBuffering(false);
+          video.play().catch(() => {});
+        },
+        (_event, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            teardownSlot(slot);
+            const msg = isMixedContent
+              ? 'This stream uses plain HTTP while the preview is HTTPS. Open it directly in the Android TV app or VLC.'
+              : 'Your browser blocked this stream (CORS, geo-restriction, or BDIX network). It plays directly on the Android TV APK.';
+            options.onError?.(msg);
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            teardownSlot(slot);
+            options.onError?.('Stream format could not be decoded in this browser. Try opening it in the Android TV app.');
+          }
         }
-      });
+      );
     } else if (video.canPlayType('application/vnd.apple.mpegurl') || !looksLikeHls) {
       startNative();
     } else {
@@ -909,6 +1003,24 @@ export function WatchView({
       if (syncStatusTimerRef.current !== null) window.clearTimeout(syncStatusTimerRef.current);
       clearPreloadTimer();
       videoDelayFramesRef.current = [];
+      if (pendingAdoptToDualRef.current?.hls) {
+        clearManagedHlsListeners(pendingAdoptToDualRef.current.hls);
+        try {
+          pendingAdoptToDualRef.current.hls.destroy();
+        } catch {
+          // Ignore cleanup errors
+        }
+        pendingAdoptToDualRef.current = null;
+      }
+      if (pendingAdoptToSingleRef.current?.hls) {
+        clearManagedHlsListeners(pendingAdoptToSingleRef.current.hls);
+        try {
+          pendingAdoptToSingleRef.current.hls.destroy();
+        } catch {
+          // Ignore cleanup errors
+        }
+        pendingAdoptToSingleRef.current = null;
+      }
       teardownSlot(0);
       teardownSlot(1);
       if (audioCtxRef.current) {
@@ -1308,7 +1420,7 @@ export function WatchView({
     }
   };
 
-  // Load directly onto active slot on initial mount, retry, or non-preloaded channel change
+  // Load directly onto active slot on initial mount, retry, or non-preloaded channel change; adopts Dual-Screen Hls cleanly
   useEffect(() => {
     if (multiViewMode > 1) {
       cancelPendingSwitch();
@@ -1323,6 +1435,78 @@ export function WatchView({
       return;
     }
     skipEffectForChannelIdRef.current = null;
+
+    const adopted = pendingAdoptToSingleRef.current;
+    if (adopted && adopted.channelId !== channel.id && reloadNonce === 0) {
+      // Wait for batched parent onSelectChannel prop update to arrive before touching playback
+      return;
+    }
+    if (adopted && adopted.channelId === channel.id && adopted.streamUrl === channel.streamUrl && reloadNonce === 0) {
+      pendingAdoptToSingleRef.current = null;
+      cancelPendingSwitch();
+      const slot = activeSlotRef.current;
+      const video = getSlotVideo(slot);
+      if (video) {
+        teardownSlot(slot);
+        loadedChannelIdsRef.current[slot] = channel.id;
+        video.muted = mutedRef.current;
+        video.volume = volumeRef.current;
+        setSlotHls(slot, adopted.hls);
+        const isMixedContent =
+          typeof window !== 'undefined' &&
+          window.location.protocol === 'https:' &&
+          channel.streamUrl.toLowerCase().startsWith('http://');
+        bindManagedHlsListeners(
+          adopted.hls,
+          () => {
+            if (activeSlotRef.current !== slot || loadedChannelIdsRef.current[slot] !== channel.id) return;
+            setBuffering(false);
+            video.play().catch(() => {});
+          },
+          (_event, data) => {
+            if (!data.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              teardownSlot(slot);
+              setBuffering(false);
+              setErrorMsg(
+                isMixedContent
+                  ? 'This stream uses plain HTTP while the preview is HTTPS. Open it directly in the Android TV app or VLC.'
+                  : 'Your browser blocked this stream (CORS, geo-restriction, or BDIX network). It plays directly on the Android TV APK.'
+              );
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              adopted.hls.recoverMediaError();
+            } else {
+              teardownSlot(slot);
+              setBuffering(false);
+              setErrorMsg('Stream format could not be decoded in this browser. Try opening it in the Android TV app.');
+            }
+          }
+        );
+        adopted.hls.attachMedia(video);
+        hasPlayedOnceRef.current = true;
+        setPlaying(true);
+        setBuffering(false);
+        setErrorMsg(null);
+        setErrorSkipCountdown(null);
+        setAutoSkipCancelled(false);
+        video.play().catch(() => {});
+        return;
+      }
+      clearManagedHlsListeners(adopted.hls);
+      try {
+        adopted.hls.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    } else if (adopted) {
+      pendingAdoptToSingleRef.current = null;
+      clearManagedHlsListeners(adopted.hls);
+      try {
+        adopted.hls.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
 
     cancelPendingSwitch();
     setErrorMsg(null);
@@ -1606,6 +1790,10 @@ export function WatchView({
   };
 
   const toggleMute = () => {
+    if (multiViewMode === 2) {
+      setMuted((prev) => !prev);
+      return;
+    }
     const video = getActiveVideo();
     if (!video) return;
     video.muted = !video.muted;
@@ -1672,7 +1860,7 @@ export function WatchView({
           >
             {multiViewMode === 2 && (
               <div className={`absolute inset-0 z-10 flex flex-col ${incognito ? 'bg-[#0b0b12]' : 'bg-[#0e0e12]'}`}>
-                <div className={downStep > 0 ? 'h-[56%] w-full shrink-0' : 'min-h-0 w-full flex-1'}>
+                <div className="min-h-0 w-full flex-1">
                   <DualViewStage
                     slots={multiViewSlots}
                     focusedSlot={focusedSlot}
@@ -1685,6 +1873,8 @@ export function WatchView({
                     incognito={incognito}
                     volume={muted ? 0 : volume}
                     splitActivePct={dualViewSplitPct}
+                    consumeAdoptedHls={consumeAdoptedDualHls}
+                    registerSlotHandoff={registerDualSlotHandoff}
                     onTapTile={handleTapMultiTile}
                   />
                 </div>
@@ -2043,15 +2233,21 @@ export function WatchView({
               );
             })()}
 
-            {/* 4-Step Bottom Overlay: 1=Menu | 2=Recent | 3=Category | 4=All Channels */}
+            {/* Identical Floating Transparent 4-Step Bottom Overlay across 1-Screen & 2-Screen */}
+            {(() => {
+              const activeDisplayChannel =
+                (multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel;
+              const activeDisplayCat = getDisplayCategory(activeDisplayChannel, categoryMap, brandByChannelId);
+              const activeDisplayEpg = getChannelEpgSnapshot(activeDisplayChannel, epgMap, nowTick);
+              const activeDisplaySyncMs = Math.max(
+                -2000,
+                Math.min(2000, Math.round(syncOffsets[activeDisplayChannel.id] ?? 0))
+              );
+              return (
             <div
-              className={`absolute inset-x-0 bottom-0 z-20 flex flex-col px-4 pb-3 transition-opacity duration-150 ease-out ${
-                multiViewMode === 2
-                  ? `h-[44%] justify-start overflow-y-auto border-t border-white/10 pt-3 ${
-                      incognito ? 'bg-[#0b0b12]' : 'bg-[#0e0e12]'
-                    }`
-                  : 'max-h-[65%] justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent pt-10 backdrop-blur-[2px]'
-              } ${downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+              className={`absolute inset-x-0 bottom-0 z-20 flex max-h-[65%] flex-col justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent px-4 pb-3 pt-10 backdrop-blur-[2px] transition-opacity duration-150 ease-out ${
+                downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
             >
               {/* Step 1: Compact Icon-Only Menu Bar (identical in 1-screen & 2-screen) */}
               {downStep === 1 && (
@@ -2062,7 +2258,7 @@ export function WatchView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-white">
-                            Audio / Video Sync · {channel.name}
+                            Audio / Video Sync · {activeDisplayChannel.name}
                           </p>
                           <p className="text-[11px] text-white/70">
                             This channel only · Saved automatically
@@ -2071,18 +2267,18 @@ export function WatchView({
                         <div className="flex items-center gap-2">
                           <span
                             className={`rounded-md px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                              currentSyncMs === 0
+                              activeDisplaySyncMs === 0
                                 ? 'bg-white/10 text-white/85'
-                                : currentSyncMs > 0
+                                : activeDisplaySyncMs > 0
                                 ? 'bg-amber-500/20 text-amber-300'
                                 : 'bg-sky-500/20 text-sky-300'
                             }`}
                           >
-                            {currentSyncMs === 0
+                            {activeDisplaySyncMs === 0
                               ? 'Synced (0ms)'
-                              : currentSyncMs > 0
-                              ? `Audio +${currentSyncMs}ms`
-                              : `Video +${Math.abs(currentSyncMs)}ms`}
+                              : activeDisplaySyncMs > 0
+                              ? `Audio +${activeDisplaySyncMs}ms`
+                              : `Video +${Math.abs(activeDisplaySyncMs)}ms`}
                           </span>
                           <button
                             type="button"
@@ -2104,14 +2300,14 @@ export function WatchView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(currentSyncMs - 200)}
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs - 200)}
                           className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
                           Video +200ms
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(currentSyncMs - 50)}
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs - 50)}
                           className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
                           Video +50ms
@@ -2125,14 +2321,14 @@ export function WatchView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(currentSyncMs + 50)}
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs + 50)}
                           className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
                           Audio +50ms
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(currentSyncMs + 200)}
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs + 200)}
                           className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
                           Audio +200ms
@@ -2153,26 +2349,21 @@ export function WatchView({
                     </div>
                   )}
 
-                  {epg && (
+                  {activeDisplayEpg && (
                     <div className="mb-2.5 h-[3px] w-full overflow-hidden rounded-full bg-white/25">
-                      <div className={`h-full ${accentClass}`} style={{ width: `${epg.progressPct}%` }} />
+                      <div className={`h-full ${accentClass}`} style={{ width: `${activeDisplayEpg.progressPct}%` }} />
                     </div>
                   )}
 
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-base font-bold text-white">
-                        {(multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel)?.name ?? channel.name}
+                        {activeDisplayChannel.name}
                       </p>
                       <p className="truncate text-[11px] text-[#a8a8b8]">
-                        {(() => {
-                          const activeCh = (multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel;
-                          const activeCat = getDisplayCategory(activeCh, categoryMap, brandByChannelId);
-                          const activeEpg = getChannelEpgSnapshot(activeCh, epgMap, nowTick);
-                          return activeEpg
-                            ? `${activeCat} · ${activeEpg.now.title} (${formatTimeRange(activeEpg.now.startMs, activeEpg.now.stopMs)})`
-                            : `${activeCh.playlistName} · ${activeCat}`;
-                        })()}
+                        {activeDisplayEpg
+                          ? `${activeDisplayCat} · ${activeDisplayEpg.now.title} (${formatTimeRange(activeDisplayEpg.now.startMs, activeDisplayEpg.now.stopMs)})`
+                          : `${activeDisplayChannel.playlistName} · ${activeDisplayCat}`}
                       </p>
                     </div>
 
@@ -2373,7 +2564,7 @@ export function WatchView({
                     >
                       {windowedStripChannels.map((item, localIdx) => {
                         const idx = windowStart + localIdx;
-                        const isRunning = item.id === channel.id;
+                        const isRunning = item.id === activeDisplayChannel.id;
                         const isHighlighted = isConfirmStripNav ? idx === cursorStripIdx : isRunning;
                         const badge =
                           isConfirmStripNav && isHighlighted && !isRunning
@@ -2515,6 +2706,8 @@ export function WatchView({
                 })}
               </div>
             </div>
+              );
+            })()}
           </div>
 
           {/* Channel Title & Actions Row */}
