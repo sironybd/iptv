@@ -1083,6 +1083,46 @@ fun IptvPlayerScreen(
         interactionTick++
     }
 
+    // Move focus to sibling leaf rootFocus BEFORE unmounting Step 1 buttons and serialize rapid presses
+    fun transitionStep(nextStep: Int) {
+        runCatching {
+            transitionJob?.cancel()
+            transitionJob = null
+            if (nextStep == downStep) return
+            CrashDiagnostics.recordAction("Player step $downStep->$nextStep (${currentChannel.name})")
+            val nextMode = modeForStep(nextStep)
+            if (nextMode == "category") {
+                stripCategory = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
+            }
+            if (nextStep >= 2) {
+                val initIdx = when (nextMode) {
+                    "recent" -> activeRecentIdx
+                    "frequent" -> frequentStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    "favorite" -> favoriteStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    "category" -> {
+                        val cat = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
+                        (groupedByCategory[cat] ?: emptyList()).indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    }
+                    "all" -> orderedByCategory.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
+                    else -> 0
+                }
+                browseStripIdx = initIdx
+            }
+            if (downStep == 1 && nextStep != 1) {
+                syncPanelOpen = false
+                transitionJob = scope.launch {
+                    runCatching { rootFocus.requestFocus() }
+                    withFrameNanos { }
+                    downStep = nextStep
+                }
+            } else {
+                downStep = nextStep
+            }
+        }.onFailure { err ->
+            CrashDiagnostics.recordCaughtDiagnostic("transitionStep", err)
+        }
+    }
+
     fun buildAutoFilledMultiSlots(primary: IptvChannel): List<IptvChannel> {
         val result = ArrayList<IptvChannel>(4)
         val seen = HashSet<String>()
@@ -1498,46 +1538,6 @@ fun IptvPlayerScreen(
                 sourceMode = freshCtx.first,
                 sourceCategory = nextCat
             )
-        }
-    }
-
-    // Move focus to sibling leaf rootFocus BEFORE unmounting Step 1 buttons and serialize rapid presses
-    fun transitionStep(nextStep: Int) {
-        runCatching {
-            transitionJob?.cancel()
-            transitionJob = null
-            if (nextStep == downStep) return
-            CrashDiagnostics.recordAction("Player step $downStep->$nextStep (${currentChannel.name})")
-            val nextMode = modeForStep(nextStep)
-            if (nextMode == "category") {
-                stripCategory = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
-            }
-            if (nextStep >= 2) {
-                val initIdx = when (nextMode) {
-                    "recent" -> activeRecentIdx
-                    "frequent" -> frequentStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
-                    "favorite" -> favoriteStripChannels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
-                    "category" -> {
-                        val cat = CatalogData.effectiveCategory(currentChannel, displayCategoryMap, brandByChannelId)
-                        (groupedByCategory[cat] ?: emptyList()).indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
-                    }
-                    "all" -> orderedByCategory.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
-                    else -> 0
-                }
-                browseStripIdx = initIdx
-            }
-            if (downStep == 1 && nextStep != 1) {
-                syncPanelOpen = false
-                transitionJob = scope.launch {
-                    runCatching { rootFocus.requestFocus() }
-                    withFrameNanos { }
-                    downStep = nextStep
-                }
-            } else {
-                downStep = nextStep
-            }
-        }.onFailure { err ->
-            CrashDiagnostics.recordCaughtDiagnostic("transitionStep", err)
         }
     }
 
