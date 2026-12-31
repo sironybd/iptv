@@ -40,6 +40,9 @@ data class StartupData(
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
     val playerStripNavMode: String = "instant",
+    val dualViewSplitPct: Int = 70,
+    val showRemoteHints: Boolean = true,
+    val remoteHintsOpacity: Int = 45,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -93,6 +96,9 @@ data class FastBootData(
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
     val playerStripNavMode: String = "instant",
+    val dualViewSplitPct: Int = 70,
+    val showRemoteHints: Boolean = true,
+    val remoteHintsOpacity: Int = 45,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -146,6 +152,9 @@ data class FullBackupSettings(
     val playerStep4Mode: String?,
     val playerControlsTimeoutSeconds: Int?,
     val playerStripNavMode: String? = null,
+    val dualViewSplitPct: Int? = null,
+    val showRemoteHints: Boolean? = null,
+    val remoteHintsOpacity: Int? = null,
     val showHomeFavorites: Boolean?,
     val showHomeFrequent: Boolean?,
     val showHomeRecent: Boolean?,
@@ -206,6 +215,9 @@ class PreferencesRepository(private val context: Context) {
         val playerStep4Mode = stringPreferencesKey("player_step4_mode")
         val playerControlsTimeoutSeconds = intPreferencesKey("player_controls_timeout_sec")
         val playerStripNavMode = stringPreferencesKey("player_strip_nav_mode")
+        val dualViewSplitPct = intPreferencesKey("dual_view_split_pct")
+        val showRemoteHints = booleanPreferencesKey("show_remote_hints")
+        val remoteHintsOpacity = intPreferencesKey("remote_hints_opacity")
         val showHomeFavorites = booleanPreferencesKey("show_home_favorites")
         val showHomeFrequent = booleanPreferencesKey("show_home_frequent")
         val showHomeRecent = booleanPreferencesKey("show_home_recent")
@@ -356,6 +368,9 @@ class PreferencesRepository(private val context: Context) {
             val rawTimeout = prefs[Keys.playerControlsTimeoutSeconds] ?: 10
             val timeoutVal = if (rawTimeout in setOf(5, 8, 10, 15, 20, 30, 45, 60)) rawTimeout else 10
             val stripNavVal = prefs[Keys.playerStripNavMode]?.takeIf { it == "instant" || it == "confirm" } ?: "instant"
+            val dualSplitVal = (prefs[Keys.dualViewSplitPct] ?: 70).coerceIn(50, 90)
+            val showHintsVal = prefs[Keys.showRemoteHints] ?: true
+            val hintsOpacityVal = (prefs[Keys.remoteHintsOpacity] ?: 45).coerceIn(10, 100)
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -411,6 +426,9 @@ class PreferencesRepository(private val context: Context) {
                 playerStep4Mode = step4Val,
                 playerControlsTimeoutSeconds = timeoutVal,
                 playerStripNavMode = stripNavVal,
+                dualViewSplitPct = dualSplitVal,
+                showRemoteHints = showHintsVal,
+                remoteHintsOpacity = hintsOpacityVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -478,6 +496,9 @@ class PreferencesRepository(private val context: Context) {
             val rawTimeout = prefs[Keys.playerControlsTimeoutSeconds] ?: 10
             val timeoutVal = if (rawTimeout in setOf(5, 8, 10, 15, 20, 30, 45, 60)) rawTimeout else 10
             val stripNavVal = prefs[Keys.playerStripNavMode]?.takeIf { it == "instant" || it == "confirm" } ?: "instant"
+            val dualSplitVal = (prefs[Keys.dualViewSplitPct] ?: 70).coerceIn(50, 90)
+            val showHintsVal = prefs[Keys.showRemoteHints] ?: true
+            val hintsOpacityVal = (prefs[Keys.remoteHintsOpacity] ?: 45).coerceIn(10, 100)
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -536,6 +557,9 @@ class PreferencesRepository(private val context: Context) {
                 playerStep4Mode = step4Val,
                 playerControlsTimeoutSeconds = timeoutVal,
                 playerStripNavMode = stripNavVal,
+                dualViewSplitPct = dualSplitVal,
+                showRemoteHints = showHintsVal,
+                remoteHintsOpacity = hintsOpacityVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -648,6 +672,9 @@ class PreferencesRepository(private val context: Context) {
         playerStep4Mode: String,
         playerControlsTimeoutSeconds: Int,
         playerStripNavMode: String = "instant",
+        dualViewSplitPct: Int = 70,
+        showRemoteHints: Boolean = true,
+        remoteHintsOpacity: Int = 45,
         showHomeFavorites: Boolean,
         showHomeFrequent: Boolean,
         showHomeRecent: Boolean,
@@ -714,6 +741,9 @@ class PreferencesRepository(private val context: Context) {
             put("playerStep4Mode", playerStep4Mode)
             put("playerControlsTimeoutSeconds", playerControlsTimeoutSeconds)
             put("playerStripNavMode", playerStripNavMode)
+            put("dualViewSplitPct", dualViewSplitPct.coerceIn(50, 90))
+            put("showRemoteHints", showRemoteHints)
+            put("remoteHintsOpacity", remoteHintsOpacity.coerceIn(10, 100))
             put("showHomeFavorites", showHomeFavorites)
             put("showHomeFrequent", showHomeFrequent)
             put("showHomeRecent", showHomeRecent)
@@ -829,6 +859,9 @@ class PreferencesRepository(private val context: Context) {
                 playerStep4Mode = if (sObj.has("playerStep4Mode")) sObj.optString("playerStep4Mode").ifBlank { null } else null,
                 playerControlsTimeoutSeconds = if (sObj.has("playerControlsTimeoutSeconds")) sObj.optInt("playerControlsTimeoutSeconds", 10) else null,
                 playerStripNavMode = if (sObj.has("playerStripNavMode")) sObj.optString("playerStripNavMode").ifBlank { null } else null,
+                dualViewSplitPct = if (sObj.has("dualViewSplitPct") && !sObj.isNull("dualViewSplitPct")) sObj.optInt("dualViewSplitPct", 70).coerceIn(50, 90) else null,
+                showRemoteHints = if (sObj.has("showRemoteHints") && !sObj.isNull("showRemoteHints")) sObj.optBoolean("showRemoteHints", true) else null,
+                remoteHintsOpacity = if (sObj.has("remoteHintsOpacity") && !sObj.isNull("remoteHintsOpacity")) sObj.optInt("remoteHintsOpacity", 45).coerceIn(10, 100) else null,
                 showHomeFavorites = if (sObj.has("showHomeFavorites")) sObj.optBoolean("showHomeFavorites", true) else null,
                 showHomeFrequent = if (sObj.has("showHomeFrequent")) sObj.optBoolean("showHomeFrequent", true) else null,
                 showHomeRecent = if (sObj.has("showHomeRecent")) sObj.optBoolean("showHomeRecent", true) else null,
@@ -992,6 +1025,27 @@ class PreferencesRepository(private val context: Context) {
     suspend fun savePlayerStripNavMode(mode: String) {
         val clean = if (mode == "confirm") "confirm" else "instant"
         context.iptvDataStore.edit { it[Keys.playerStripNavMode] = clean }
+    }
+
+    suspend fun loadDualViewSplitPct(): Int =
+        safePrefsFlow().map { (it[Keys.dualViewSplitPct] ?: 70).coerceIn(50, 90) }.first()
+
+    suspend fun saveDualViewSplitPct(pct: Int) {
+        context.iptvDataStore.edit { it[Keys.dualViewSplitPct] = pct.coerceIn(50, 90) }
+    }
+
+    suspend fun loadShowRemoteHints(): Boolean =
+        safePrefsFlow().map { it[Keys.showRemoteHints] ?: true }.first()
+
+    suspend fun saveShowRemoteHints(show: Boolean) {
+        context.iptvDataStore.edit { it[Keys.showRemoteHints] = show }
+    }
+
+    suspend fun loadRemoteHintsOpacity(): Int =
+        safePrefsFlow().map { (it[Keys.remoteHintsOpacity] ?: 45).coerceIn(10, 100) }.first()
+
+    suspend fun saveRemoteHintsOpacity(opacity: Int) {
+        context.iptvDataStore.edit { it[Keys.remoteHintsOpacity] = opacity.coerceIn(10, 100) }
     }
 
     suspend fun loadShowHomeFavorites(): Boolean =

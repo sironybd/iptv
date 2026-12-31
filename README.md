@@ -7,12 +7,14 @@ Remix / AI rebuild guide (Easy non-tech + Full technical): **[`rimix this app wi
 ## Highlights
 - **Smart 4-Step Remote Controller**: Press **Down** or **OK** while watching for Play/Pause, per-channel Audio Sync, Favorite, Hide, and **Multi-View** (Step 1), plus customizable quick channel strips in Steps 2–4.
 - **Smooth Left-Center Strip Scrolling & Two Browse Modes**: Switch between **Way 1 (Auto-load on Left/Right)** and **Way 2 (Move highlight, press OK to load)** in **Settings → Player & Remote**. Channels glide smoothly around the left-center slot.
-- **Dual-Screen Multi-View (1 Screen & 2 Screens)** in both **Main** and **Private** profiles:
+- **Dual-Screen Multi-View (Customizable `50/50`–`90/10` Split, Default `70/30`)** in both **Main** and **Private** profiles:
   - Clean **spotless video tiles** — no `1` / `2` numbers or `Audio` badges blocking the picture.
-  - Each screen displays its own full details **directly below its video**: channel logo, name, category (with inline `· Audio` on the active screen), live show, and progress bar — no duplicate roster list.
-  - **Short `OK`** toggles **zero-buffer Spotlight** (`~72%` active left / `~28%` passive right) with **no reload or buffering** because both live players stay mounted continuously.
-  - **`Hold OK`** (or **double-click** in the Web Preview) opens true single-channel **Full Screen**; press **Back** to return keeping the channel you switched to (e.g., watching `a, b` → zoom `a` → switch to `f` → Back → **`f, b`**).
-  - **Left / Right** switches the active screen & audio · **Down** opens the 4-step menu in the fixed lower zone without moving or shrinking the videos.
+  - Each screen displays its own full details **directly below its video**: channel logo, name, category (inline `· Audio` on the active screen, `· Paused` when paused), live show, and progress bar — no duplicate roster list.
+  - **Active stays big on its own side**: Left active = `N% / (100-N)%`, Right active = `(100-N)% / N%` (default `70/30`, customizable from **`50%` to `90%`** in `1%` steps via `-5%`, `-1%`, `+1%`, `+5%`, and `Reset 70/30` in **Settings → Player & Remote**). Pressing **Left / Right** flips sizes and switches live audio **with zero buffering**.
+  - **Short `OK` toggles Play / Pause** on the active screen (with a quiet centered pause icon on the paused frame).
+  - **Down** opens the **exact same compact icon-only 4-step menu** as single-screen mode (Play/Pause, direct 1↔2 Screen toggle, Audio Sync, Favorite, Hide, Exit).
+  - **Global Remote Hints Control**: Show or hide remote button hints across the player, Dual-Screen bar, channel strips, and audio sync panel, with adjustable opacity (default **On at 45%**; `25%`, `50%`, `75%`, `100%` chips in **Settings → Player & Remote**).
+  - Click the **1-Screen icon** to expand full screen and **stop the other channel in the background** (saving RAM). Press **Back** (or click **2-Screen** again) to return keeping any new channel you switched to (`a, b` → expand `a` → switch to `f` → Back → **`f, b`**); press **Back** again to exit the player.
   - Separate saved screen pairs for Main and Private profiles, tuned for 2 GB TV boxes (`720p` / `6 MB` buffer per stream).
 - **Seamless Channel Switching & Clean Buffering**: Preloads the next channel in the background before switching (zero black flash) with a light **6s/18s** buffer profile. Same-channel buffering shows a quiet top-left spinner (no arrow), while switching shows the next channel logo inside a spinning ring.
 - **Private Profile (Profile 2)**: Optional separate PIN-locked workspace with its own playlists, favorites, history, Multi-View slots, and optional auto-delete timer.

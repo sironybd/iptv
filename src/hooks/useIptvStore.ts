@@ -51,6 +51,9 @@ const STORAGE = {
   playerStep4Mode: 'iptv_player_step4_mode_v1',
   playerControlsTimeoutSeconds: 'iptv_player_controls_timeout_sec_v1',
   playerStripNavMode: 'iptv_player_strip_nav_mode_v1',
+  dualViewSplitPct: 'iptv_dual_view_split_pct_v1',
+  showRemoteHints: 'iptv_show_remote_hints_v1',
+  remoteHintsOpacity: 'iptv_remote_hints_opacity_v1',
   showHomeFavorites: 'iptv_show_home_favorites_v1',
   showHomeFrequent: 'iptv_show_home_frequent_v1',
   showHomeRecent: 'iptv_show_home_recent_v1',
@@ -333,6 +336,28 @@ export function useIptvStore() {
   });
   const setPlayerStripNavMode = useCallback((mode: 'instant' | 'confirm') => {
     setPlayerStripNavModeState(mode === 'confirm' ? 'confirm' : 'instant');
+  }, []);
+  const [dualViewSplitPct, setDualViewSplitPctState] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE.dualViewSplitPct, 70);
+    return Number.isFinite(saved) ? Math.min(90, Math.max(50, Math.round(saved))) : 70;
+  });
+  const setDualViewSplitPct = useCallback((pct: number) => {
+    const clean = Number.isFinite(pct) ? Math.min(90, Math.max(50, Math.round(pct))) : 70;
+    setDualViewSplitPctState(clean);
+  }, []);
+  const [showRemoteHints, setShowRemoteHintsState] = useState<boolean>(() =>
+    readJson<boolean>(STORAGE.showRemoteHints, true)
+  );
+  const setShowRemoteHints = useCallback((show: boolean) => {
+    setShowRemoteHintsState(Boolean(show));
+  }, []);
+  const [remoteHintsOpacity, setRemoteHintsOpacityState] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE.remoteHintsOpacity, 45);
+    return Number.isFinite(saved) ? Math.min(100, Math.max(10, Math.round(saved))) : 45;
+  });
+  const setRemoteHintsOpacity = useCallback((opacity: number) => {
+    const clean = Number.isFinite(opacity) ? Math.min(100, Math.max(10, Math.round(opacity))) : 45;
+    setRemoteHintsOpacityState(clean);
   }, []);
   const [showHomeFavorites, setShowHomeFavorites] = useState<boolean>(() =>
     readJson<boolean>(STORAGE.showHomeFavorites, true)
@@ -623,6 +648,18 @@ export function useIptvStore() {
   useEffect(
     () => writeJson(STORAGE.playerStripNavMode, playerStripNavMode),
     [playerStripNavMode]
+  );
+  useEffect(
+    () => writeJson(STORAGE.dualViewSplitPct, dualViewSplitPct),
+    [dualViewSplitPct]
+  );
+  useEffect(
+    () => writeJson(STORAGE.showRemoteHints, showRemoteHints),
+    [showRemoteHints]
+  );
+  useEffect(
+    () => writeJson(STORAGE.remoteHintsOpacity, remoteHintsOpacity),
+    [remoteHintsOpacity]
   );
   useEffect(() => writeJson(STORAGE.showHomeFavorites, showHomeFavorites), [showHomeFavorites]);
   useEffect(() => writeJson(STORAGE.showHomeFrequent, showHomeFrequent), [showHomeFrequent]);
@@ -2012,6 +2049,9 @@ export function useIptvStore() {
             playerStep4Mode,
             playerControlsTimeoutSeconds,
             playerStripNavMode,
+            dualViewSplitPct,
+            showRemoteHints,
+            remoteHintsOpacity,
             showHomeFavorites,
             showHomeFrequent,
             showHomeRecent,
@@ -2063,6 +2103,9 @@ export function useIptvStore() {
       maxLatencyMs,
       playerControlsTimeoutSeconds,
       playerStripNavMode,
+      dualViewSplitPct,
+      showRemoteHints,
+      remoteHintsOpacity,
       playerStep2Mode,
       playerStep3Mode,
       playerStep4Mode,
@@ -2449,6 +2492,15 @@ export function useIptvStore() {
           if (rawSettings.playerStripNavMode === 'instant' || rawSettings.playerStripNavMode === 'confirm') {
             setPlayerStripNavMode(rawSettings.playerStripNavMode);
           }
+          if (typeof rawSettings.dualViewSplitPct === 'number') {
+            setDualViewSplitPct(rawSettings.dualViewSplitPct);
+          }
+          if (typeof rawSettings.showRemoteHints === 'boolean') {
+            setShowRemoteHints(rawSettings.showRemoteHints);
+          }
+          if (typeof rawSettings.remoteHintsOpacity === 'number') {
+            setRemoteHintsOpacity(rawSettings.remoteHintsOpacity);
+          }
           if (typeof rawSettings.showHomeFavorites === 'boolean') {
             setShowHomeFavorites(rawSettings.showHomeFavorites);
           }
@@ -2608,6 +2660,12 @@ export function useIptvStore() {
     setPlayerControlsTimeoutSeconds,
     playerStripNavMode,
     setPlayerStripNavMode,
+    dualViewSplitPct,
+    setDualViewSplitPct,
+    showRemoteHints,
+    setShowRemoteHints,
+    remoteHintsOpacity,
+    setRemoteHintsOpacity,
     showHomeFavorites,
     setShowHomeFavorites,
     showHomeFrequent,

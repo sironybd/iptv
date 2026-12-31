@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { RotateCw } from 'lucide-react';
+import { Pause, RotateCw } from 'lucide-react';
 import {
   formatTimeRange,
   getChannelColor,
@@ -20,13 +20,13 @@ interface DualViewColumnProps {
   slotIndex: number;
   isFocused: boolean;
   hasAudio: boolean;
+  isPaused: boolean;
   compactDetails: boolean;
   showDetails: boolean;
   incognito: boolean;
   volume: number;
   style: React.CSSProperties;
   onTap: (slotIndex: number) => void;
-  onLongPressOrDoubleClick: (slotIndex: number) => void;
 }
 
 function DualViewColumn({
@@ -37,18 +37,16 @@ function DualViewColumn({
   slotIndex,
   isFocused,
   hasAudio,
+  isPaused,
   compactDetails,
   showDetails,
   incognito,
   volume,
   style,
   onTap,
-  onLongPressOrDoubleClick,
 }: DualViewColumnProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
-  const holdTimerRef = useRef<number | null>(null);
-  const holdFiredRef = useRef(false);
   const [buffering, setBuffering] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -60,6 +58,17 @@ function DualViewColumn({
     video.muted = !hasAudio;
     video.volume = hasAudio ? volume : 0;
   }, [hasAudio, volume]);
+
+  // Per-slot Play / Pause synced directly with OK / Space / Step 1 icon button
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (isPaused) {
+      video.pause();
+    } else if (video.readyState >= 2 || hlsRef.current) {
+      video.play().catch(() => {});
+    }
+  }, [isPaused]);
 
   // Persistent HLS lifecycle — only restarts when this slot's channel actually changes or user retries
   useEffect(() => {
@@ -99,7 +108,11 @@ function DualViewColumn({
 
     const startNative = () => {
       video.src = src;
-      video.play().catch(() => setBuffering(false));
+      if (!isPaused) {
+        video.play().catch(() => setBuffering(false));
+      } else {
+        setBuffering(false);
+      }
     };
 
     if (Hls.isSupported() && (looksLikeHls || !/\.(mp4|mkv|webm|ts)(\?|$)/i.test(src))) {
@@ -117,7 +130,7 @@ function DualViewColumn({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setBuffering(false);
-        video.play().catch(() => {});
+        if (!isPaused) video.play().catch(() => {});
       });
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -149,19 +162,6 @@ function DualViewColumn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel.id, channel.streamUrl, reloadKey]);
 
-  useEffect(() => {
-    return () => {
-      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
-    };
-  }, []);
-
-  const clearHold = () => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-  };
-
   const epg = getChannelEpgSnapshot(channel, epgMap, nowTick);
   const accentText = incognito ? 'text-[#818cf8]' : 'text-[#e50914]';
   const accentBg = incognito ? 'bg-[#818cf8]' : 'bg-[#e50914]';
@@ -172,27 +172,7 @@ function DualViewColumn({
       <div
         role="button"
         tabIndex={0}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          holdFiredRef.current = false;
-          clearHold();
-          holdTimerRef.current = window.setTimeout(() => {
-            holdFiredRef.current = true;
-            onLongPressOrDoubleClick(slotIndex);
-          }, 550);
-        }}
-        onPointerUp={() => {
-          const fired = holdFiredRef.current;
-          clearHold();
-          holdFiredRef.current = false;
-          if (!fired) onTap(slotIndex);
-        }}
-        onPointerLeave={clearHold}
-        onPointerCancel={clearHold}
-        onDoubleClick={() => {
-          clearHold();
-          onLongPressOrDoubleClick(slotIndex);
-        }}
+        onClick={() => onTap(slotIndex)}
         onKeyDown={(e) => {
           if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
@@ -206,7 +186,7 @@ function DualViewColumn({
         <video
           ref={videoRef}
           playsInline
-          autoPlay
+          autoPlay={!isPaused}
           muted={!hasAudio}
           onPlaying={() => {
             setBuffering(false);
@@ -221,8 +201,21 @@ function DualViewColumn({
           className="h-full w-full object-contain"
         />
 
+        {/* Quiet centered pause icon only when this screen is paused */}
+        {isPaused && !errorMsg && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div
+              className={`flex items-center justify-center rounded-full bg-black/65 ring-1 ring-white/25 ${
+                compactDetails ? 'h-9 w-9' : 'h-12 w-12'
+              }`}
+            >
+              <Pause className={`${compactDetails ? 'h-4 w-4' : 'h-5 w-5'} fill-white text-white`} />
+            </div>
+          </div>
+        )}
+
         {/* Minimal corner buffering spinner only (no arrow, no text) */}
-        {buffering && !errorMsg && (
+        {buffering && !isPaused && !errorMsg && (
           <div className="pointer-events-none absolute left-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65">
             <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/25 border-t-white" />
           </div>
@@ -235,8 +228,6 @@ function DualViewColumn({
             <p className="text-[11px] text-white/70">{errorMsg}</p>
             <button
               type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onPointerUp={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 setReloadKey((k) => k + 1);
@@ -287,6 +278,12 @@ function DualViewColumn({
                     <span className={`font-semibold ${accentText}`}>Audio</span>
                   </>
                 )}
+                {isPaused && (
+                  <>
+                    <span> · </span>
+                    <span className="font-semibold text-white/85">Paused</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -320,7 +317,7 @@ function DualViewColumn({
 interface DualViewStageProps {
   slots: IptvChannel[];
   focusedSlot: number;
-  isSpotlight: boolean;
+  pausedSlots: [boolean, boolean];
   menuOpen: boolean;
   categoryMap: Map<string, string>;
   brandByChannelId: Map<string, string>;
@@ -328,14 +325,14 @@ interface DualViewStageProps {
   nowTick: number;
   incognito: boolean;
   volume: number;
+  splitActivePct?: number;
   onTapTile: (slotIndex: number) => void;
-  onLongPressOrDoubleClick: (slotIndex: number) => void;
 }
 
 export function DualViewStage({
   slots,
   focusedSlot,
-  isSpotlight,
+  pausedSlots,
   menuOpen,
   categoryMap,
   brandByChannelId,
@@ -343,31 +340,30 @@ export function DualViewStage({
   nowTick,
   incognito,
   volume,
+  splitActivePct = 70,
   onTapTile,
-  onLongPressOrDoubleClick,
 }: DualViewStageProps) {
   const safeSlots = slots.length >= 2 ? slots.slice(0, 2) : slots.length === 1 ? [slots[0], slots[0]] : [];
   if (safeSlots.length < 2) return null;
 
-  const passiveSlot = focusedSlot === 0 ? 1 : 0;
+  const leftActive = focusedSlot === 0;
+  const activePct = Math.min(90, Math.max(50, Math.round(splitActivePct)));
+  const passivePct = 100 - activePct;
 
   return (
     <div className="h-full w-full bg-[#050508] px-4 py-3">
-      {/* Single relative container keeps Slot 0 & Slot 1 permanently mounted so
-          toggling Equal (50/50) <-> Spotlight (72/28) causes ZERO buffering or reload! */}
+      {/* Persistent container keeps Slot 0 & Slot 1 mounted so flipping
+          active/passive split in place causes ZERO buffering or reload! */}
       <div className="relative h-full w-full">
         {[0, 1].map((slotIdx) => {
           const isActive = slotIdx === focusedSlot;
-          const isBigLeft = isSpotlight && isActive;
-          const isSmallRight = isSpotlight && slotIdx === passiveSlot;
-
-          const posStyle: React.CSSProperties = !isSpotlight
+          const posStyle: React.CSSProperties = leftActive
             ? slotIdx === 0
-              ? { left: '0%', width: 'calc(50% - 6px)' }
-              : { left: 'calc(50% + 6px)', width: 'calc(50% - 6px)' }
-            : isBigLeft
-            ? { left: '0%', width: 'calc(72% - 6px)' }
-            : { left: 'calc(72% + 6px)', width: 'calc(28% - 6px)' };
+              ? { left: '0%', width: `calc(${activePct}% - 6px)` }
+              : { left: `calc(${activePct}% + 6px)`, width: `calc(${passivePct}% - 6px)` }
+            : slotIdx === 0
+            ? { left: '0%', width: `calc(${passivePct}% - 6px)` }
+            : { left: `calc(${passivePct}% + 6px)`, width: `calc(${activePct}% - 6px)` };
 
           const ch = safeSlots[slotIdx];
           return (
@@ -380,13 +376,13 @@ export function DualViewStage({
               slotIndex={slotIdx}
               isFocused={isActive}
               hasAudio={isActive}
-              compactDetails={isSmallRight}
+              isPaused={pausedSlots[slotIdx] ?? false}
+              compactDetails={!isActive}
               showDetails={!menuOpen}
               incognito={incognito}
               volume={volume}
               style={posStyle}
               onTap={onTapTile}
-              onLongPressOrDoubleClick={onLongPressOrDoubleClick}
             />
           );
         })}

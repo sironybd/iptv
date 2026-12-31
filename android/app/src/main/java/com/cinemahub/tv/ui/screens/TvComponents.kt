@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -777,6 +779,205 @@ fun EyeOffVectorIcon(
             strokeWidth = stroke,
             cap = androidx.compose.ui.graphics.StrokeCap.Round
         )
+    }
+}
+
+@Composable
+fun TvIconActionButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    accent: Color = CinemaRed,
+    iconTint: Color? = null,
+    icon: @Composable (Color) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "icon_btn_scale"
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            focused -> Color(0xFFF5F5F8)
+            primary -> accent
+            else -> Color(0xFF252530)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "icon_btn_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> Color.White
+            primary -> Color.Transparent
+            else -> Color.White.copy(alpha = 0.12f)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "icon_btn_border"
+    )
+    val resolvedTint = when {
+        focused -> Color(0xFF0E0E12)
+        iconTint != null -> iconTint
+        primary -> Color.White
+        else -> Color(0xFFEEEEF5)
+    }
+
+    Box(
+        modifier = modifier
+            .zIndex(if (focused) 2f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(width = 1.dp, color = borderColor, shape = CircleShape)
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.semantics {
+                this.contentDescription = contentDescription
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            icon(resolvedTint)
+        }
+    }
+}
+
+@Composable
+fun PlayVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(16.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.24f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.50f)
+            lineTo(w * 0.24f, h * 0.86f)
+            close()
+        }
+        drawPath(path = path, color = color)
+    }
+}
+
+@Composable
+fun PauseVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(16.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val barW = w * 0.24f
+        val barH = h * 0.68f
+        val topY = h * 0.16f
+        val corner = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.20f, topY),
+            size = androidx.compose.ui.geometry.Size(barW, barH),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.56f, topY),
+            size = androidx.compose.ui.geometry.Size(barW, barH),
+            cornerRadius = corner
+        )
+    }
+}
+
+@Composable
+fun SplitScreenVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(17.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val stroke = 1.7.dp.toPx()
+        val corner = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.20f),
+            size = androidx.compose.ui.geometry.Size(w * 0.50f, h * 0.60f),
+            cornerRadius = corner,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.20f),
+            size = androidx.compose.ui.geometry.Size(w * 0.24f, h * 0.60f),
+            cornerRadius = corner,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+    }
+}
+
+@Composable
+fun SingleScreenVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(17.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val stroke = 1.7.dp.toPx()
+        val corner = androidx.compose.ui.geometry.CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.10f, h * 0.20f),
+            size = androidx.compose.ui.geometry.Size(w * 0.80f, h * 0.60f),
+            cornerRadius = corner,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+    }
+}
+
+@Composable
+fun SlidersVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(16.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val stroke = 1.7.dp.toPx()
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        val rows = listOf(0.26f to 0.36f, 0.50f to 0.68f, 0.74f to 0.44f)
+        rows.forEach { (yf, knobX) ->
+            val y = h * yf
+            drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.12f, y), end = androidx.compose.ui.geometry.Offset(w * 0.88f, y), strokeWidth = stroke, cap = cap)
+            drawCircle(color = color, radius = 2.6.dp.toPx(), center = androidx.compose.ui.geometry.Offset(w * knobX, y))
+        }
+    }
+}
+
+@Composable
+fun CloseVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(15.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val stroke = 1.9.dp.toPx()
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.22f), end = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.78f), strokeWidth = stroke, cap = cap)
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.22f), end = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.78f), strokeWidth = stroke, cap = cap)
     }
 }
 

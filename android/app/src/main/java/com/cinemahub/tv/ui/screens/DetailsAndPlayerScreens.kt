@@ -314,6 +314,9 @@ fun IptvPlayerScreen(
     step4Mode: String = "all",
     controlsTimeoutSeconds: Int = 10,
     stripNavMode: String = "instant",
+    dualViewSplitPct: Int = 70,
+    showRemoteHints: Boolean = true,
+    remoteHintsOpacity: Int = 45,
     errorSkipSeconds: Int = 3,
     showSkipNowButton: Boolean = true,
     showStayHereButton: Boolean = true,
@@ -334,13 +337,10 @@ fun IptvPlayerScreen(
     var downStep by remember { mutableIntStateOf(0) } // 0=hidden, 1=menu, 2..4=configured strips
     var browseStripIdx by remember { mutableIntStateOf(0) }
     var syncPanelOpen by remember { mutableStateOf(false) }
-    var multiViewPanelOpen by remember { mutableStateOf(false) }
     var multiViewMode by remember { mutableIntStateOf(1) } // 1 or 2
     var multiViewSlots by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var focusedSlot by remember { mutableIntStateOf(0) }
-    var isSpotlight by remember { mutableStateOf(false) }
-    var holdOkJob by remember { mutableStateOf<Job?>(null) }
-    var holdOkFired by remember { mutableStateOf(false) }
+    var pausedSlots by remember { mutableStateOf(listOf(false, false)) }
     var zoomReturnState by remember { mutableStateOf<Triple<Int, List<IptvChannel>, Int>?>(null) }
     var syncStatusMsg by remember { mutableStateOf<String?>(null) }
     var syncStatusTick by remember { mutableIntStateOf(0) }
@@ -365,7 +365,6 @@ fun IptvPlayerScreen(
     val rootFocus = remember { FocusRequester() }
     val firstControlFocus = remember { FocusRequester() }
     val syncAutoFocus = remember { FocusRequester() }
-    val multiViewFirstFocus = remember { FocusRequester() }
     val errorRetryFocus = remember { FocusRequester() }
     var rootLostFocusTick by remember { mutableIntStateOf(0) }
     val stripRowState = rememberLazyListState()
@@ -1153,17 +1152,21 @@ fun IptvPlayerScreen(
         activePlayer = null
     }
 
+    fun toggleActiveSlotPause() {
+        val safeIdx = focusedSlot.coerceIn(0, 1)
+        val next = pausedSlots.toMutableList()
+        while (next.size < 2) next.add(false)
+        next[safeIdx] = !next[safeIdx]
+        pausedSlots = next
+    }
+
     fun enterMultiViewMode(nextMode: Int) {
-        multiViewPanelOpen = false
         syncPanelOpen = false
-        holdOkJob?.cancel()
-        holdOkJob = null
-        holdOkFired = false
         val clampedMode = if (nextMode == 2) 2 else 1
         if (clampedMode == 1) {
             val activeCh = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
             multiViewMode = 1
-            isSpotlight = false
+            pausedSlots = listOf(false, false)
             zoomReturnState = null
             playDirect(activeCh, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
             return
@@ -1175,7 +1178,7 @@ fun IptvPlayerScreen(
         isBuffering = false
         multiViewSlots = filled
         focusedSlot = 0
-        isSpotlight = false
+        pausedSlots = listOf(false, false)
         zoomReturnState = null
         multiViewMode = 2
         transitionStep(0)
@@ -1183,14 +1186,13 @@ fun IptvPlayerScreen(
     }
 
     fun zoomIntoMultiTile(slotIdx: Int) {
-        holdOkJob?.cancel()
-        holdOkJob = null
+        syncPanelOpen = false
         val safeIdx = slotIdx.coerceIn(0, 1)
         focusedSlot = safeIdx
         val target = multiViewSlots.getOrNull(safeIdx) ?: currentChannel
         zoomReturnState = Triple(2, multiViewSlots.take(2), safeIdx)
         multiViewMode = 1
-        isSpotlight = false
+        pausedSlots = listOf(false, false)
         playDirect(target, keepStep = 0, showToastIfHidden = true, updateTapeFromJump = true, sourceMode = "all", sourceCategory = stripCategory)
     }
 
@@ -1214,10 +1216,20 @@ fun IptvPlayerScreen(
         releaseSinglePlayersForMultiView()
         multiViewSlots = nextSlots
         focusedSlot = targetIdx
-        isSpotlight = false
+        pausedSlots = listOf(false, false)
         multiViewMode = 2
         transitionStep(0)
         onSaveMultiViewSlots(nextSlots.map { it.id })
+    }
+
+    fun toggleDualScreenMode() {
+        if (multiViewMode == 2) {
+            zoomIntoMultiTile(focusedSlot)
+        } else if (zoomReturnState != null) {
+            restoreMultiViewFromZoom()
+        } else {
+            enterMultiViewMode(2)
+        }
     }
 
     fun switchToChannel(
@@ -1571,14 +1583,6 @@ fun IptvPlayerScreen(
     // Guard Android system Back press inside fullscreen player even if focus is temporarily shifting
     BackHandler {
         when {
-            multiViewPanelOpen -> {
-                multiViewPanelOpen = false
-                interactionTick++
-                scope.launch {
-                    withFrameNanos { }
-                    runCatching { firstControlFocus.requestFocus() }
-                }
-            }
             syncPanelOpen -> {
                 syncPanelOpen = false
                 interactionTick++
@@ -1588,7 +1592,6 @@ fun IptvPlayerScreen(
                 }
             }
             downStep > 0 -> transitionStep(0)
-            multiViewMode > 1 -> enterMultiViewMode(1)
             zoomReturnState != null -> restoreMultiViewFromZoom()
             else -> onClose()
         }
@@ -1618,11 +1621,10 @@ fun IptvPlayerScreen(
     }
 
     // Auto-hide overlays smoothly while playing using user-selected duration (at least 15s while tuning sync)
-    // Auto-hide overlays smoothly while playing using user-selected duration (at least 15s while tuning sync or multi-view)
-    LaunchedEffect(downStep, interactionTick, isPlaying, playerError, controlsTimeoutSeconds, syncPanelOpen, multiViewPanelOpen, multiViewMode) {
+    LaunchedEffect(downStep, interactionTick, isPlaying, playerError, controlsTimeoutSeconds, syncPanelOpen, multiViewMode) {
         if (playerError != null || (multiViewMode == 1 && !isPlaying) || downStep == 0) return@LaunchedEffect
         val baseMs = controlsTimeoutSeconds.coerceIn(5, 120) * 1000L
-        val timeoutMs = if (syncPanelOpen || multiViewPanelOpen) maxOf(baseMs, 15_000L) else baseMs
+        val timeoutMs = if (syncPanelOpen) maxOf(baseMs, 15_000L) else baseMs
         delay(timeoutMs)
         transitionStep(0)
     }
@@ -1632,15 +1634,10 @@ fun IptvPlayerScreen(
         playerHolder.activeAudioDelay?.setDelayMs(currentSyncMs.coerceAtLeast(0))
     }
 
-    // Manage focus cleanly when opening or closing the Sync or Multi-View panel
-    LaunchedEffect(downStep, syncPanelOpen, multiViewPanelOpen) {
+    // Manage focus cleanly when opening or closing the Sync panel
+    LaunchedEffect(downStep, syncPanelOpen) {
         if (downStep != 1) {
             if (syncPanelOpen) syncPanelOpen = false
-            if (multiViewPanelOpen) multiViewPanelOpen = false
-        } else if (multiViewPanelOpen) {
-            withFrameNanos { }
-            withFrameNanos { }
-            runCatching { multiViewFirstFocus.requestFocus() }
         } else if (syncPanelOpen) {
             withFrameNanos { }
             withFrameNanos { }
@@ -1727,37 +1724,10 @@ fun IptvPlayerScreen(
                     // Consume matching ACTION_UP events when player navigation owns the key so Android TV View fallback never fires
                     if (native.action == KeyEvent.ACTION_UP) {
                         return@onPreviewKeyEvent when (code) {
-                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> !syncPanelOpen && !multiViewPanelOpen
+                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> !syncPanelOpen
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> downStep != 1
                             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN -> true
                             else -> false
-                        }
-                    }
-                    if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) &&
-                        multiViewMode == 2 && downStep == 0 && !syncPanelOpen && !multiViewPanelOpen
-                    ) {
-                        when (native.action) {
-                            KeyEvent.ACTION_DOWN -> {
-                                if (native.repeatCount == 0) {
-                                    holdOkFired = false
-                                    holdOkJob?.cancel()
-                                    holdOkJob = scope.launch {
-                                        delay(550L)
-                                        holdOkFired = true
-                                        zoomIntoMultiTile(focusedSlot)
-                                    }
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.ACTION_UP -> {
-                                holdOkJob?.cancel()
-                                holdOkJob = null
-                                if (!holdOkFired) {
-                                    isSpotlight = !isSpotlight
-                                }
-                                holdOkFired = false
-                                return@onPreviewKeyEvent true
-                            }
                         }
                     }
                     if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
@@ -1767,15 +1737,6 @@ fun IptvPlayerScreen(
                     when (code) {
                         KeyEvent.KEYCODE_BACK -> {
                             when {
-                                multiViewPanelOpen -> {
-                                    multiViewPanelOpen = false
-                                    interactionTick++
-                                    scope.launch {
-                                        withFrameNanos { }
-                                        runCatching { firstControlFocus.requestFocus() }
-                                    }
-                                    true
-                                }
                                 syncPanelOpen -> {
                                     syncPanelOpen = false
                                     interactionTick++
@@ -1787,14 +1748,6 @@ fun IptvPlayerScreen(
                                 }
                                 downStep > 0 -> {
                                     transitionStep(0)
-                                    true
-                                }
-                                multiViewMode == 2 && isSpotlight -> {
-                                    isSpotlight = false
-                                    true
-                                }
-                                multiViewMode > 1 -> {
-                                    enterMultiViewMode(1)
                                     true
                                 }
                                 zoomReturnState != null -> {
@@ -1816,13 +1769,17 @@ fun IptvPlayerScreen(
                             true
                         }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                            activePlayer?.let { it.playWhenReady = !it.playWhenReady }
-                            if (downStep == 0) transitionStep(1)
+                            if (multiViewMode == 2) {
+                                toggleActiveSlotPause()
+                            } else {
+                                activePlayer?.let { it.playWhenReady = !it.playWhenReady }
+                                if (downStep == 0) transitionStep(1)
+                            }
                             interactionTick++
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (syncPanelOpen || multiViewPanelOpen) return@onPreviewKeyEvent false
+                            if (syncPanelOpen) return@onPreviewKeyEvent false
                             when {
                                 downStep == 0 -> true
                                 downStep == 1 -> {
@@ -1838,7 +1795,7 @@ fun IptvPlayerScreen(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (syncPanelOpen || multiViewPanelOpen) return@onPreviewKeyEvent false
+                            if (syncPanelOpen) return@onPreviewKeyEvent false
                             zapToastVisible = false
                             val steps = computeEnabledStepNumbers(currentStep3Mode, currentStep4Mode)
                             if (downStep == 0) {
@@ -1887,8 +1844,8 @@ fun IptvPlayerScreen(
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                             when (downStep) {
                                 0 -> {
-                                    if (multiViewMode > 1) {
-                                        zoomIntoMultiTile(focusedSlot)
+                                    if (multiViewMode == 2) {
+                                        toggleActiveSlotPause()
                                     } else {
                                         zapToastVisible = false
                                         transitionStep(1)
@@ -1962,19 +1919,22 @@ fun IptvPlayerScreen(
             val activeSlotEpg = CatalogData.findEpgSnapshot(activeSlotCh, epgMap)
             val canvasBg = if (incognito) Color(0xFF0B0B12) else Color(0xFF0E0E12)
             Column(modifier = Modifier.fillMaxSize().background(canvasBg)) {
+                val safeSplitPct = dualViewSplitPct.coerceIn(50, 90)
+                val passiveSplitPct = 100 - safeSplitPct
+                val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
                 DualViewStage(
                     slots = multiViewSlots,
                     focusedSlot = focusedSlot,
-                    isSpotlight = isSpotlight,
+                    pausedSlots = pausedSlots,
                     menuOpen = downStep > 0,
                     epgMap = epgMap,
                     displayCategoryMap = displayCategoryMap,
                     brandByChannelId = brandByChannelId,
                     accent = accent,
+                    splitActivePct = safeSplitPct,
                     onTapTile = { idx ->
-                        if (focusedSlot == idx) isSpotlight = !isSpotlight else focusedSlot = idx
+                        if (focusedSlot == idx) toggleActiveSlotPause() else focusedSlot = idx
                     },
-                    onLongPressTile = { idx -> zoomIntoMultiTile(idx) },
                     modifier = Modifier
                         .weight(if (downStep > 0) 0.56f else 1f)
                         .fillMaxWidth()
@@ -1982,18 +1942,16 @@ fun IptvPlayerScreen(
                 )
 
                 if (downStep == 0) {
-                    Text(
-                        text = if (isSpotlight) {
-                            "Left / Right Switch Spotlight  ·  OK Equal View  ·  Hold OK Full Screen  ·  Down Menu"
-                        } else {
-                            "Left / Right Switch Screen  ·  OK Enlarge (No Buffer)  ·  Hold OK Full Screen  ·  Down Menu"
-                        },
-                        color = CinemaMuted.copy(alpha = 0.7f),
-                        fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
+                    if (showRemoteHints) {
+                        Text(
+                            text = "Left / Right Switch Active ($safeSplitPct/$passiveSplitPct)  ·  OK Play / Pause  ·  Down Menu",
+                            color = Color.White.copy(alpha = hintAlpha),
+                            fontSize = 11.5.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier
@@ -2009,7 +1967,10 @@ fun IptvPlayerScreen(
                     ) {
                         val step1Meta = "${activeSlotCh.playlistName} · $activeSlotCat" +
                             if (activeSlotEpg != null) " · ${activeSlotEpg.now.title} (${CatalogData.formatTimeRange(activeSlotEpg.now.startMs, activeSlotEpg.now.stopMs)})"
-                            else " · Up: hide menu · Down: ${modeTitle(modeForStep(2))}"
+                            else ""
+                        val step1Hint = if (activeSlotEpg == null && showRemoteHints) {
+                            " · Up: hide menu · Down: ${modeTitle(modeForStep(2))}"
+                        } else null
                         val stripTitle = when (activeMode) {
                             "recent" -> "Recent Channels"
                             "frequent" -> "Most Frequently Watched"
@@ -2019,32 +1980,41 @@ fun IptvPlayerScreen(
                             else -> ""
                         }
                         val stripMeta = if (isConfirmStripNav) {
-                            "${cursorStripIdx + 1}/${activeStripChannels.size} · ← / → move · OK to play"
+                            "${cursorStripIdx + 1}/${activeStripChannels.size}"
                         } else {
-                            when (activeMode) {
-                                "recent" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← prev · → next"
-                                "category" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
-                                else -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← / → switch"
-                            }
+                            "${activeStripIdx + 1}/${activeStripChannels.size}"
                         }
+                        val stripHint = if (showRemoteHints) {
+                            if (isConfirmStripNav) {
+                                " · ← / → move · OK to play"
+                            } else {
+                                when (activeMode) {
+                                    "recent" -> " · ← prev · → next"
+                                    "category" -> " · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
+                                    else -> " · ← / → switch"
+                                }
+                            }
+                        } else null
                         PlayerBottomOverlay(
                             downStep = downStep,
                             syncPanelOpen = syncPanelOpen,
-                            multiViewPanelOpen = multiViewPanelOpen,
                             multiViewMode = multiViewMode,
-                            multiViewFirstFocus = multiViewFirstFocus,
                             currentChannel = activeSlotCh,
                             currentSyncMs = currentSyncMs,
                             syncStatusMsg = syncStatusMsg,
                             syncAutoFocus = syncAutoFocus,
                             firstControlFocus = firstControlFocus,
-                            isPlaying = isPlaying,
+                            isPlaying = !pausedSlots.getOrElse(focusedSlot) { false },
                             isFav = favoriteIds.contains(activeSlotCh.id),
                             epgProgress = activeSlotEpg?.progressFraction,
                             step1Meta = step1Meta,
+                            step1Hint = step1Hint,
                             activeMode = activeMode,
                             stripTitle = stripTitle,
                             stripMeta = stripMeta,
+                            stripHint = stripHint,
+                            showRemoteHints = showRemoteHints,
+                            remoteHintsAlpha = hintAlpha,
                             stripChannels = activeStripChannels,
                             activeStripIdx = activeStripIdx,
                             highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
@@ -2090,25 +2060,13 @@ fun IptvPlayerScreen(
                                 }
                             },
                             onTogglePlay = {
-                                activePlayer?.let { it.playWhenReady = !it.playWhenReady }
+                                toggleActiveSlotPause()
                                 interactionTick++
                             },
-                            onToggleMultiViewPanel = {
-                                syncPanelOpen = false
-                                multiViewPanelOpen = !multiViewPanelOpen
-                                interactionTick++
-                            },
-                            onSelectMultiViewMode = { nextMode -> enterMultiViewMode(nextMode) },
-                            onCloseMultiViewPanel = {
-                                multiViewPanelOpen = false
-                                interactionTick++
-                                scope.launch {
-                                    withFrameNanos { }
-                                    runCatching { firstControlFocus.requestFocus() }
-                                }
+                            onToggleDualScreen = {
+                                toggleDualScreenMode()
                             },
                             onToggleSyncPanel = {
-                                multiViewPanelOpen = false
                                 syncPanelOpen = !syncPanelOpen
                                 interactionTick++
                             },
@@ -2287,11 +2245,15 @@ fun IptvPlayerScreen(
 
         // Stepped Bottom Overlay for single-screen mode (Multi-View renders its menu in the fixed lower zone above)
         if (multiViewMode == 1 && downStep > 0) {
+            val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
             val screenPrefix = if (multiViewMode > 1) "Screen ${focusedSlot + 1} · " else ""
             val menuDisplayChannel = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
             val step1Meta = screenPrefix + "${menuDisplayChannel.playlistName} · $currentEffectiveCategory" +
                 if (epg != null && multiViewMode == 1) " · ${epg.now.title} (${CatalogData.formatTimeRange(epg.now.startMs, epg.now.stopMs)})"
-                else " · Up: hide · Down: ${modeTitle(modeForStep(2))}"
+                else ""
+            val step1Hint = if ((epg == null || multiViewMode != 1) && showRemoteHints) {
+                " · Up: hide · Down: ${modeTitle(modeForStep(2))}"
+            } else null
 
             val stripTitle = screenPrefix + when (activeMode) {
                 "recent" -> "Recent Channels"
@@ -2302,21 +2264,26 @@ fun IptvPlayerScreen(
                 else -> ""
             }
             val stripMeta = if (isConfirmStripNav) {
-                "${cursorStripIdx + 1}/${activeStripChannels.size} · ← / → move · OK to play"
+                "${cursorStripIdx + 1}/${activeStripChannels.size}"
             } else {
-                when (activeMode) {
-                    "recent" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← prev · → next"
-                    "category" -> "${activeStripIdx + 1}/${activeStripChannels.size} · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
-                    else -> "${activeStripIdx + 1}/${activeStripChannels.size} · ← / → switch"
-                }
+                "${activeStripIdx + 1}/${activeStripChannels.size}"
             }
+            val stripHint = if (showRemoteHints) {
+                if (isConfirmStripNav) {
+                    " · ← / → move · OK to play"
+                } else {
+                    when (activeMode) {
+                        "recent" -> " · ← prev · → next"
+                        "category" -> " · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
+                        else -> " · ← / → switch"
+                    }
+                }
+            } else null
 
             PlayerBottomOverlay(
                 downStep = downStep,
                 syncPanelOpen = syncPanelOpen,
-                multiViewPanelOpen = multiViewPanelOpen,
                 multiViewMode = multiViewMode,
-                multiViewFirstFocus = multiViewFirstFocus,
                 currentChannel = menuDisplayChannel,
                 currentSyncMs = currentSyncMs,
                 syncStatusMsg = syncStatusMsg,
@@ -2326,9 +2293,13 @@ fun IptvPlayerScreen(
                 isFav = isFav,
                 epgProgress = epg?.progressFraction,
                 step1Meta = step1Meta,
+                step1Hint = step1Hint,
                 activeMode = activeMode,
                 stripTitle = stripTitle,
                 stripMeta = stripMeta,
+                stripHint = stripHint,
+                showRemoteHints = showRemoteHints,
+                remoteHintsAlpha = hintAlpha,
                 stripChannels = activeStripChannels,
                 activeStripIdx = activeStripIdx,
                 highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
@@ -2377,22 +2348,10 @@ fun IptvPlayerScreen(
                     activePlayer?.let { it.playWhenReady = !it.playWhenReady }
                     interactionTick++
                 },
-                onToggleMultiViewPanel = {
-                    syncPanelOpen = false
-                    multiViewPanelOpen = !multiViewPanelOpen
-                    interactionTick++
-                },
-                onSelectMultiViewMode = { nextMode -> enterMultiViewMode(nextMode) },
-                onCloseMultiViewPanel = {
-                    multiViewPanelOpen = false
-                    interactionTick++
-                    scope.launch {
-                        withFrameNanos { }
-                        runCatching { firstControlFocus.requestFocus() }
-                    }
+                onToggleDualScreen = {
+                    toggleDualScreenMode()
                 },
                 onToggleSyncPanel = {
-                    multiViewPanelOpen = false
                     syncPanelOpen = !syncPanelOpen
                     interactionTick++
                 },
@@ -2655,9 +2614,7 @@ private fun PlayerErrorOverlay(
 private fun PlayerBottomOverlay(
     downStep: Int,
     syncPanelOpen: Boolean,
-    multiViewPanelOpen: Boolean,
     multiViewMode: Int,
-    multiViewFirstFocus: FocusRequester,
     currentChannel: IptvChannel,
     currentSyncMs: Int,
     syncStatusMsg: String?,
@@ -2667,9 +2624,13 @@ private fun PlayerBottomOverlay(
     isFav: Boolean,
     epgProgress: Float?,
     step1Meta: String,
+    step1Hint: String? = null,
     activeMode: String,
     stripTitle: String,
     stripMeta: String,
+    stripHint: String? = null,
+    showRemoteHints: Boolean = true,
+    remoteHintsAlpha: Float = 0.45f,
     stripChannels: List<IptvChannel>,
     activeStripIdx: Int,
     highlightedStripIdx: Int = -1,
@@ -2689,9 +2650,7 @@ private fun PlayerBottomOverlay(
     onResetSync: () -> Unit,
     onDoneSync: () -> Unit,
     onTogglePlay: () -> Unit,
-    onToggleMultiViewPanel: () -> Unit,
-    onSelectMultiViewMode: (Int) -> Unit,
-    onCloseMultiViewPanel: () -> Unit,
+    onToggleDualScreen: () -> Unit,
     onToggleSyncPanel: () -> Unit,
     onToggleFavorite: () -> Unit,
     onHideChannel: () -> Unit,
@@ -2718,21 +2677,13 @@ private fun PlayerBottomOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (downStep == 1) {
-                if (multiViewPanelOpen) {
-                    PlayerMultiViewPanel(
-                        currentMode = multiViewMode,
-                        accent = accent,
-                        firstOptionFocus = multiViewFirstFocus,
-                        onSelectMode = onSelectMultiViewMode,
-                        onClose = onCloseMultiViewPanel
-                    )
-                }
-
                 if (syncPanelOpen) {
                     PlayerSyncPanel(
                         channelName = currentChannel.name,
                         currentSyncMs = currentSyncMs,
                         syncStatusMsg = syncStatusMsg,
+                        showRemoteHints = showRemoteHints,
+                        remoteHintsAlpha = remoteHintsAlpha,
                         accent = accent,
                         syncAutoFocus = syncAutoFocus,
                         onAutoSyncReset = onAutoSyncReset,
@@ -2745,9 +2696,10 @@ private fun PlayerBottomOverlay(
                 PlayerStep1MenuBar(
                     channelName = currentChannel.name,
                     metaText = step1Meta,
+                    hintText = step1Hint,
+                    remoteHintsAlpha = remoteHintsAlpha,
                     isPlaying = isPlaying,
                     isFav = isFav,
-                    multiViewPanelOpen = multiViewPanelOpen,
                     multiViewMode = multiViewMode,
                     syncPanelOpen = syncPanelOpen,
                     currentSyncMs = currentSyncMs,
@@ -2755,7 +2707,7 @@ private fun PlayerBottomOverlay(
                     accent = accent,
                     firstControlFocus = firstControlFocus,
                     onTogglePlay = onTogglePlay,
-                    onToggleMultiViewPanel = onToggleMultiViewPanel,
+                    onToggleDualScreen = onToggleDualScreen,
                     onToggleSyncPanel = onToggleSyncPanel,
                     onToggleFavorite = onToggleFavorite,
                     onHideChannel = onHideChannel,
@@ -2767,6 +2719,8 @@ private fun PlayerBottomOverlay(
                 PlayerDynamicStripSection(
                     title = stripTitle,
                     meta = stripMeta,
+                    hint = stripHint,
+                    remoteHintsAlpha = remoteHintsAlpha,
                     stripChannels = stripChannels,
                     activeStripIdx = activeStripIdx,
                     highlightedStripIdx = highlightedStripIdx,
@@ -2801,6 +2755,8 @@ private fun PlayerSyncPanel(
     channelName: String,
     currentSyncMs: Int,
     syncStatusMsg: String?,
+    showRemoteHints: Boolean = true,
+    remoteHintsAlpha: Float = 0.45f,
     accent: Color,
     syncAutoFocus: FocusRequester,
     onAutoSyncReset: () -> Unit,
@@ -2831,17 +2787,27 @@ private fun PlayerSyncPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = syncStatusMsg ?: if (currentSyncMs < 0) {
-                        "Saved for this channel. On live streams without DVR, try Auto Sync or Audio +ms."
-                    } else {
-                        "This channel only · Audio too early: Audio +ms · Audio late: Video +ms"
-                    },
-                    color = CinemaMuted,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (syncStatusMsg != null) {
+                    Text(
+                        text = syncStatusMsg,
+                        color = CinemaMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (showRemoteHints) {
+                    Text(
+                        text = if (currentSyncMs < 0) {
+                            "Saved for this channel. On live streams without DVR, try Auto Sync or Audio +ms."
+                        } else {
+                            "This channel only · Audio too early: Audio +ms · Audio late: Video +ms"
+                        },
+                        color = Color.White.copy(alpha = remoteHintsAlpha),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -2900,9 +2866,10 @@ private fun PlayerSyncPanel(
 private fun PlayerStep1MenuBar(
     channelName: String,
     metaText: String,
+    hintText: String? = null,
+    remoteHintsAlpha: Float = 0.45f,
     isPlaying: Boolean,
     isFav: Boolean,
-    multiViewPanelOpen: Boolean,
     multiViewMode: Int,
     syncPanelOpen: Boolean,
     currentSyncMs: Int,
@@ -2910,7 +2877,7 @@ private fun PlayerStep1MenuBar(
     accent: Color,
     firstControlFocus: FocusRequester,
     onTogglePlay: () -> Unit,
-    onToggleMultiViewPanel: () -> Unit,
+    onToggleDualScreen: () -> Unit,
     onToggleSyncPanel: () -> Unit,
     onToggleFavorite: () -> Unit,
     onHideChannel: () -> Unit,
@@ -2921,7 +2888,7 @@ private fun PlayerStep1MenuBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
             Text(
                 text = channelName,
                 color = CinemaText,
@@ -2930,62 +2897,80 @@ private fun PlayerStep1MenuBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = metaText,
-                color = CinemaMuted,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = metaText,
+                    color = CinemaMuted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!hintText.isNullOrBlank()) {
+                    Text(
+                        text = hintText,
+                        color = Color.White.copy(alpha = remoteHintsAlpha),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
         }
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
                 .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            TvActionButton(
-                label = if (isPlaying) "Pause" else "Play",
+            TvIconActionButton(
+                contentDescription = if (isPlaying) "Pause" else "Play",
                 primary = true,
-                compact = true,
                 accent = accent,
                 onClick = onTogglePlay,
-                modifier = Modifier.focusRequester(firstControlFocus)
+                modifier = Modifier.focusRequester(firstControlFocus),
+                icon = { tint ->
+                    if (isPlaying) PauseVectorIcon(color = tint) else PlayVectorIcon(color = tint)
+                }
             )
-            TvActionButton(
-                label = if (multiViewMode == 1) "Multi-View" else "${multiViewMode} Screens",
-                primary = multiViewPanelOpen || multiViewMode > 1,
-                compact = true,
+            TvIconActionButton(
+                contentDescription = if (multiViewMode == 2) "Switch to 1 screen" else "Switch to 2 screens",
+                primary = multiViewMode == 2,
                 accent = accent,
-                onClick = onToggleMultiViewPanel
+                onClick = onToggleDualScreen,
+                icon = { tint ->
+                    if (multiViewMode == 2) SingleScreenVectorIcon(color = tint) else SplitScreenVectorIcon(color = tint)
+                }
             )
-            TvActionButton(
-                label = when {
-                    currentSyncMs == 0 -> "Sync"
-                    currentSyncMs > 0 -> "Aud +${currentSyncMs}ms"
-                    else -> "Vid +${kotlin.math.abs(currentSyncMs)}ms"
-                },
+            TvIconActionButton(
+                contentDescription = "Audio sync",
                 primary = syncPanelOpen || currentSyncMs != 0,
-                compact = true,
                 accent = accent,
-                onClick = onToggleSyncPanel
+                onClick = onToggleSyncPanel,
+                icon = { tint -> SlidersVectorIcon(color = tint) }
             )
-            TvActionButton(
-                label = if (isFav) "Favorited" else "Favorite",
+            TvIconActionButton(
+                contentDescription = if (isFav) "Remove from favorites" else "Add to favorites",
                 primary = isFav,
-                compact = true,
                 accent = Color(0xFFD97706),
                 iconTint = if (isFav) Color(0xFFFDE68A) else Color.White,
-                leadingIcon = { tint -> StarVectorIcon(filled = isFav, color = tint) },
-                onClick = onToggleFavorite
+                onClick = onToggleFavorite,
+                icon = { tint -> StarVectorIcon(filled = isFav, color = tint, modifier = Modifier.size(16.dp)) }
             )
-            TvActionButton(
-                label = "Hide Channel",
-                compact = true,
-                leadingIcon = { tint -> EyeOffVectorIcon(color = tint) },
-                onClick = onHideChannel
+            TvIconActionButton(
+                contentDescription = "Hide channel",
+                onClick = onHideChannel,
+                icon = { tint -> EyeOffVectorIcon(color = tint, modifier = Modifier.size(16.dp)) }
             )
-            TvActionButton(label = "Exit", compact = true, onClick = onClose)
+            TvIconActionButton(
+                contentDescription = "Close player",
+                onClick = onClose,
+                icon = { tint -> CloseVectorIcon(color = tint) }
+            )
         }
     }
 
@@ -3011,6 +2996,8 @@ private fun PlayerStep1MenuBar(
 private fun PlayerDynamicStripSection(
     title: String,
     meta: String,
+    hint: String? = null,
+    remoteHintsAlpha: Float = 0.45f,
     stripChannels: List<IptvChannel>,
     activeStripIdx: Int,
     highlightedStripIdx: Int = -1,
@@ -3026,7 +3013,7 @@ private fun PlayerDynamicStripSection(
     accent: Color,
     onSelectChannel: (IptvChannel, Int) -> Unit
 ) {
-    StripHeader(title = title, meta = meta, accent = accent)
+    StripHeader(title = title, meta = meta, hint = hint, remoteHintsAlpha = remoteHintsAlpha, accent = accent)
 
     LazyRow(
         state = stripRowState,
@@ -3187,6 +3174,8 @@ private fun LoadingCircleSpinner(
 private fun StripHeader(
     title: String,
     meta: String,
+    hint: String? = null,
+    remoteHintsAlpha: Float = 0.45f,
     accent: Color
 ) {
     Row(
@@ -3215,13 +3204,24 @@ private fun StripHeader(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            text = meta,
-            color = CinemaMuted,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = meta,
+                color = CinemaMuted,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!hint.isNullOrBlank()) {
+                Text(
+                    text = hint,
+                    color = Color.White.copy(alpha = remoteHintsAlpha),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

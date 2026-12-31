@@ -759,6 +759,9 @@ export default function App() {
           step4Mode={store.playerStep4Mode}
           controlsTimeoutSeconds={store.playerControlsTimeoutSeconds}
           stripNavMode={store.playerStripNavMode}
+          dualViewSplitPct={store.dualViewSplitPct}
+          showRemoteHints={store.showRemoteHints}
+          remoteHintsOpacity={store.remoteHintsOpacity}
           errorSkipSeconds={store.errorSkipSeconds}
           showSkipNowButton={store.showSkipNowButton}
           showStayHereButton={store.showStayHereButton}

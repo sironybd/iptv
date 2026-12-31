@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,9 @@ fun SettingsScreen(
     playerStep4Mode: String,
     playerControlsTimeoutSeconds: Int = 10,
     playerStripNavMode: String = "instant",
+    dualViewSplitPct: Int = 70,
+    showRemoteHints: Boolean = true,
+    remoteHintsOpacity: Int = 45,
     showHomeFavorites: Boolean,
     showHomeFrequent: Boolean,
     showHomeRecent: Boolean,
@@ -124,6 +128,9 @@ fun SettingsScreen(
     onSelectPlayerStep4Mode: (String) -> Unit,
     onSelectPlayerControlsTimeoutSeconds: (Int) -> Unit = {},
     onSelectPlayerStripNavMode: (String) -> Unit = {},
+    onSetDualViewSplitPct: (Int) -> Unit = {},
+    onSetShowRemoteHints: (Boolean) -> Unit = {},
+    onSetRemoteHintsOpacity: (Int) -> Unit = {},
     onToggleHomeFavorites: () -> Unit,
     onToggleHomeFrequent: () -> Unit,
     onToggleHomeRecent: () -> Unit,
@@ -864,6 +871,194 @@ fun SettingsScreen(
                         onClick = { onSelectPlayerStripNavMode("confirm") }
                     )
                 }
+            }
+
+            val safeSplitPct = dualViewSplitPct.coerceIn(50, 90)
+            val passiveSplitPct = 100 - safeSplitPct
+            val safeHintOpacity = remoteHintsOpacity.coerceIn(10, 100)
+
+            SettingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Dual-Screen split ratio",
+                        color = CinemaText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "$safeSplitPct / $passiveSplitPct",
+                        color = CinemaRed,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Text(
+                    text = "Set how wide the active screen is in 2-screen mode. Switching active sides flips this ratio in place.",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.08f)),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(safeSplitPct.toFloat())
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(CinemaRed)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(passiveSplitPct.toFloat())
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.White.copy(alpha = 0.24f))
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Active $safeSplitPct%",
+                        color = CinemaText.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                    Text(
+                        text = "Passive $passiveSplitPct%",
+                        color = CinemaMuted,
+                        fontSize = 11.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = "-5%",
+                        compact = true,
+                        onClick = { onSetDualViewSplitPct((safeSplitPct - 5).coerceIn(50, 90)) }
+                    )
+                    TvActionButton(
+                        label = "-1%",
+                        compact = true,
+                        onClick = { onSetDualViewSplitPct((safeSplitPct - 1).coerceIn(50, 90)) }
+                    )
+                    TvActionButton(
+                        label = "+1%",
+                        compact = true,
+                        onClick = { onSetDualViewSplitPct((safeSplitPct + 1).coerceIn(50, 90)) }
+                    )
+                    TvActionButton(
+                        label = "+5%",
+                        compact = true,
+                        onClick = { onSetDualViewSplitPct((safeSplitPct + 5).coerceIn(50, 90)) }
+                    )
+                    TvActionButton(
+                        label = "Reset 70/30",
+                        primary = safeSplitPct == 70,
+                        compact = true,
+                        onClick = { onSetDualViewSplitPct(70) }
+                    )
+                }
+            }
+
+            SettingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Remote hints",
+                        color = CinemaText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (showRemoteHints) "On · $safeHintOpacity%" else "Off",
+                        color = if (showRemoteHints) CinemaText.copy(alpha = 0.9f) else CinemaMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Text(
+                    text = "Control button-key hints across the player, Dual-Screen bar, channel strips, and audio sync panel.",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = "Show",
+                        primary = showRemoteHints,
+                        compact = true,
+                        onClick = { onSetShowRemoteHints(true) }
+                    )
+                    TvActionButton(
+                        label = "Hide",
+                        primary = !showRemoteHints,
+                        compact = true,
+                        onClick = { onSetShowRemoteHints(false) }
+                    )
+                }
+                SettingDivider()
+                Text(
+                    text = "Hint opacity",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = if (showRemoteHints) 1f else 0.45f },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(25, 50, 75, 100).forEach { pct ->
+                        TvActionButton(
+                            label = "$pct%",
+                            primary = showRemoteHints && safeHintOpacity == pct,
+                            compact = true,
+                            onClick = {
+                                if (!showRemoteHints) onSetShowRemoteHints(true)
+                                onSetRemoteHintsOpacity(pct)
+                            }
+                        )
+                    }
+                }
+                Text(
+                    text = if (showRemoteHints) {
+                        "Preview: Left / Right Switch Active ($safeSplitPct/$passiveSplitPct) · OK Play / Pause · Down Menu"
+                    } else {
+                        "Preview: remote button hints are hidden during playback"
+                    },
+                    color = Color.White.copy(alpha = if (showRemoteHints) safeHintOpacity / 100f else 0.35f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             SettingCard {

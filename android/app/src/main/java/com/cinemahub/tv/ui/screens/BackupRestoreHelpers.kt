@@ -41,6 +41,9 @@ internal data class BackupAppSnapshot(
     val playerStep4Mode: String,
     val playerControlsTimeoutSeconds: Int,
     val playerStripNavMode: String = "instant",
+    val dualViewSplitPct: Int = 70,
+    val showRemoteHints: Boolean = true,
+    val remoteHintsOpacity: Int = 45,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -102,6 +105,9 @@ internal suspend fun exportFullAppBackup(
             playerStep4Mode = snapshot.playerStep4Mode,
             playerControlsTimeoutSeconds = snapshot.playerControlsTimeoutSeconds,
             playerStripNavMode = snapshot.playerStripNavMode,
+            dualViewSplitPct = snapshot.dualViewSplitPct,
+            showRemoteHints = snapshot.showRemoteHints,
+            remoteHintsOpacity = snapshot.remoteHintsOpacity,
             showHomeFavorites = snapshot.showHomeFavorites,
             showHomeFrequent = snapshot.showHomeFrequent,
             showHomeRecent = snapshot.showHomeRecent,
@@ -247,6 +253,9 @@ internal suspend fun restoreFullAppBackup(
     val nextStep4 = s?.playerStep4Mode?.takeIf { it in setOf("none", "recent", "frequent", "favorite", "category", "all") } ?: current.playerStep4Mode
     val nextTimeout = s?.playerControlsTimeoutSeconds?.takeIf { it in setOf(5, 8, 10, 15, 20, 30, 45, 60) } ?: current.playerControlsTimeoutSeconds
     val nextStripNavMode = s?.playerStripNavMode?.takeIf { it == "instant" || it == "confirm" } ?: current.playerStripNavMode
+    val nextDualViewSplitPct = s?.dualViewSplitPct?.coerceIn(50, 90) ?: current.dualViewSplitPct
+    val nextShowRemoteHints = s?.showRemoteHints ?: current.showRemoteHints
+    val nextRemoteHintsOpacity = s?.remoteHintsOpacity?.coerceIn(10, 100) ?: current.remoteHintsOpacity
     val nextShowFav = s?.showHomeFavorites ?: current.showHomeFavorites
     val nextShowFreq = s?.showHomeFrequent ?: current.showHomeFrequent
     val nextShowRec = s?.showHomeRecent ?: current.showHomeRecent
@@ -332,6 +341,9 @@ internal suspend fun restoreFullAppBackup(
         prefsRepo.savePlayerStep4Mode(nextStep4)
         prefsRepo.savePlayerControlsTimeoutSeconds(nextTimeout)
         prefsRepo.savePlayerStripNavMode(nextStripNavMode)
+        prefsRepo.saveDualViewSplitPct(nextDualViewSplitPct)
+        prefsRepo.saveShowRemoteHints(nextShowRemoteHints)
+        prefsRepo.saveRemoteHintsOpacity(nextRemoteHintsOpacity)
         prefsRepo.saveShowHomeFavorites(nextShowFav)
         prefsRepo.saveShowHomeFrequent(nextShowFreq)
         prefsRepo.saveShowHomeRecent(nextShowRec)
@@ -389,6 +401,9 @@ internal suspend fun restoreFullAppBackup(
         playerStep4Mode = nextStep4,
         playerControlsTimeoutSeconds = nextTimeout,
         playerStripNavMode = nextStripNavMode,
+        dualViewSplitPct = nextDualViewSplitPct,
+        showRemoteHints = nextShowRemoteHints,
+        remoteHintsOpacity = nextRemoteHintsOpacity,
         showHomeFavorites = nextShowFav,
         showHomeFrequent = nextShowFreq,
         showHomeRecent = nextShowRec,

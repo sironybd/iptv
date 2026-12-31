@@ -898,6 +898,115 @@ export function SettingsView({
                   />
                 </div>
               </div>
+
+              <div className="space-y-3 border-t border-white/6 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#b4b4be]">Dual-Screen split ratio</p>
+                  <span className="text-sm font-bold text-[#e50914] tabular-nums">
+                    {store.dualViewSplitPct} / {100 - store.dualViewSplitPct}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#9e9eaa]">
+                  Set how wide the active screen is in 2-screen mode. Switching active sides flips this ratio in place.
+                </p>
+                <div className="flex h-2.5 w-full gap-[3px] overflow-hidden rounded-full bg-white/8">
+                  <div
+                    className="h-full rounded-full bg-[#e50914] transition-all duration-150"
+                    style={{ width: `${store.dualViewSplitPct}%` }}
+                  />
+                  <div
+                    className="h-full rounded-full bg-white/25 transition-all duration-150"
+                    style={{ width: `${100 - store.dualViewSplitPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums">
+                  <span className="font-medium text-white/90">Active {store.dualViewSplitPct}%</span>
+                  <span className="text-[#a8a8b8]">Passive {100 - store.dualViewSplitPct}%</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <TvActionButton
+                    label="-5%"
+                    compact
+                    onClick={() => store.setDualViewSplitPct(Math.max(50, store.dualViewSplitPct - 5))}
+                  />
+                  <TvActionButton
+                    label="-1%"
+                    compact
+                    onClick={() => store.setDualViewSplitPct(Math.max(50, store.dualViewSplitPct - 1))}
+                  />
+                  <TvActionButton
+                    label="+1%"
+                    compact
+                    onClick={() => store.setDualViewSplitPct(Math.min(90, store.dualViewSplitPct + 1))}
+                  />
+                  <TvActionButton
+                    label="+5%"
+                    compact
+                    onClick={() => store.setDualViewSplitPct(Math.min(90, store.dualViewSplitPct + 5))}
+                  />
+                  <TvActionButton
+                    label="Reset 70/30"
+                    primary={store.dualViewSplitPct === 70}
+                    compact
+                    onClick={() => store.setDualViewSplitPct(70)}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5 border-t border-white/6 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#b4b4be]">Remote hints</p>
+                  <span className="text-xs font-semibold text-white/90 tabular-nums">
+                    {store.showRemoteHints ? `On · ${store.remoteHintsOpacity}%` : 'Off'}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#9e9eaa]">
+                  Control button-key hints across the player, Dual-Screen bar, channel strips, and audio sync panel.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <TvActionButton
+                    label="Show"
+                    primary={store.showRemoteHints}
+                    compact
+                    onClick={() => store.setShowRemoteHints(true)}
+                  />
+                  <TvActionButton
+                    label="Hide"
+                    primary={!store.showRemoteHints}
+                    compact
+                    onClick={() => store.setShowRemoteHints(false)}
+                  />
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[11px] font-semibold text-[#b4b4be]">Hint opacity</p>
+                  <div
+                    className={`flex flex-wrap gap-2 transition-opacity ${
+                      store.showRemoteHints ? 'opacity-100' : 'opacity-45'
+                    }`}
+                  >
+                    {[25, 50, 75, 100].map((pct) => (
+                      <TvActionButton
+                        key={pct}
+                        label={`${pct}%`}
+                        primary={store.showRemoteHints && store.remoteHintsOpacity === pct}
+                        compact
+                        onClick={() => {
+                          if (!store.showRemoteHints) store.setShowRemoteHints(true);
+                          store.setRemoteHintsOpacity(pct);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <p
+                  className="text-[11.5px] text-white"
+                  style={{ opacity: store.showRemoteHints ? store.remoteHintsOpacity / 100 : 0.35 }}
+                >
+                  {store.showRemoteHints
+                    ? `Preview: Left / Right Switch Active (${store.dualViewSplitPct}/${100 - store.dualViewSplitPct}) · OK / Space Play / Pause · Down Menu`
+                    : 'Preview: remote button hints are hidden during playback'}
+                </p>
+              </div>
             </div>
           </section>
 

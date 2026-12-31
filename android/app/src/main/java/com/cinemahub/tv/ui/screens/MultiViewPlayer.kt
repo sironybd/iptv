@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -92,14 +89,14 @@ private val DualTileShape = RoundedCornerShape(10.dp)
 internal fun DualViewStage(
     slots: List<IptvChannel>,
     focusedSlot: Int,
-    isSpotlight: Boolean,
+    pausedSlots: List<Boolean>,
     menuOpen: Boolean,
     epgMap: Map<String, List<EpgProgram>>,
     displayCategoryMap: Map<String, String>,
     brandByChannelId: Map<String, String>,
     accent: Color,
+    splitActivePct: Int = 70,
     onTapTile: (Int) -> Unit,
-    onLongPressTile: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeSlots = remember(slots) {
@@ -119,8 +116,8 @@ internal fun DualViewStage(
             .setAllowCrossProtocolRedirects(true)
     }
 
-    // Single BoxWithConstraints keeps slot 0 & slot 1 mounted with stable keys so
-    // switching Equal (50/50) <-> Spotlight (72/28) or flipping active left NEVER recreates players!
+    // Persistent BoxWithConstraints keeps slot 0 & slot 1 mounted with stable keys so
+    // flipping 70/30 <-> 30/70 in place NEVER recreates players or triggers buffering!
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -130,27 +127,18 @@ internal fun DualViewStage(
         val totalW = maxWidth
         val totalH = maxHeight
         val gap = 12.dp
-        val passiveSlot = if (focusedSlot == 0) 1 else 0
+        val leftActive = focusedSlot == 0
+        val activeFrac = splitActivePct.coerceIn(50, 90) / 100f
+        val passiveFrac = 1f - activeFrac
+        val leftW = (totalW - gap) * if (leftActive) activeFrac else passiveFrac
+        val rightW = (totalW - gap) * if (leftActive) passiveFrac else activeFrac
 
         listOf(0, 1).forEach { slotIdx ->
             key(slotIdx) {
                 val isActive = slotIdx == focusedSlot
-                val isBigLeft = isSpotlight && slotIdx == focusedSlot
-                val isSmallRight = isSpotlight && slotIdx == passiveSlot
-
-                val colX = when {
-                    !isSpotlight -> if (slotIdx == 0) 0.dp else (totalW - gap) * 0.5f + gap
-                    isBigLeft -> 0.dp
-                    else -> (totalW - gap) * 0.72f + gap
-                }
-                val colW = when {
-                    !isSpotlight -> (totalW - gap) * 0.5f
-                    isBigLeft -> (totalW - gap) * 0.72f
-                    else -> (totalW - gap) * 0.28f
-                }
-                val colY = if (isSmallRight) 0.dp else 0.dp
-                val colH = totalH
-
+                val isPaused = pausedSlots.getOrElse(slotIdx) { false }
+                val colX = if (slotIdx == 0) 0.dp else leftW + gap
+                val colW = if (slotIdx == 0) leftW else rightW
                 val ch = safeSlots[slotIdx]
                 val effectiveCat = CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
                 val epg = CatalogData.findEpgSnapshot(ch, epgMap)
@@ -162,15 +150,15 @@ internal fun DualViewStage(
                     httpFactory = httpFactory,
                     isFocused = isActive,
                     hasAudio = isActive,
-                    compactDetails = isSmallRight,
+                    isPaused = isPaused,
+                    compactDetails = !isActive,
                     showDetails = !menuOpen,
                     accent = accent,
                     onTap = { onTapTile(slotIdx) },
-                    onLongPress = { onLongPressTile(slotIdx) },
                     modifier = Modifier
-                        .offset(x = colX, y = colY)
+                        .offset(x = colX, y = 0.dp)
                         .width(colW)
-                        .height(colH)
+                        .height(totalH)
                 )
             }
         }
@@ -186,11 +174,11 @@ private fun DualViewColumn(
     httpFactory: DefaultHttpDataSource.Factory,
     isFocused: Boolean,
     hasAudio: Boolean,
+    isPaused: Boolean,
     compactDetails: Boolean,
     showDetails: Boolean,
     accent: Color,
     onTap: () -> Unit,
-    onLongPress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -199,7 +187,7 @@ private fun DualViewColumn(
     var tileError by remember(channel.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channel.id) { mutableIntStateOf(0) }
 
-    // Persistent lightweight 720p ExoPlayer (6 MB buffer) per slot — survives Equal <-> Spotlight!
+    // Persistent lightweight 720p ExoPlayer (6 MB buffer) per slot — survives 70/30 <-> 30/70 flips!
     val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -231,13 +219,18 @@ private fun DualViewColumn(
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 repeatMode = Player.REPEAT_MODE_OFF
                 volume = if (hasAudio) 1f else 0f
-                playWhenReady = true
+                playWhenReady = !isPaused
             }
     }
 
     // Audio switches instantaneously without reloading the stream
     LaunchedEffect(exoPlayer, hasAudio) {
         exoPlayer.volume = if (hasAudio) 1f else 0f
+    }
+
+    // Per-slot Play / Pause synced directly with OK and Step 1 icon button
+    LaunchedEffect(exoPlayer, isPaused) {
+        exoPlayer.playWhenReady = !isPaused
     }
 
     // Only loads/reloads when this slot's channel actually changes (or user clicks Retry)
@@ -248,7 +241,7 @@ private fun DualViewColumn(
             exoPlayer.stop()
             exoPlayer.setMediaItem(MediaItem.fromUri(channel.streamUrl))
             exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
+            exoPlayer.playWhenReady = !isPaused
         }.onFailure {
             isBuffering = false
             tileError = "Stream unavailable"
@@ -278,11 +271,11 @@ private fun DualViewColumn(
         }
     }
 
-    DisposableEffect(lifecycleOwner, exoPlayer) {
+    DisposableEffect(lifecycleOwner, exoPlayer, isPaused) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> runCatching { exoPlayer.playWhenReady = false }
-                Lifecycle.Event.ON_START -> runCatching { exoPlayer.playWhenReady = true }
+                Lifecycle.Event.ON_START -> runCatching { exoPlayer.playWhenReady = !isPaused }
                 else -> Unit
             }
         }
@@ -310,7 +303,7 @@ private fun DualViewColumn(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Spotless 16:9 video frame — NO 1/2 badges, NO Audio pill on video
+        // Spotless 16:9 video frame — NO 1/2 badges, NO Audio pill inside video
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -323,11 +316,8 @@ private fun DualViewColumn(
                     color = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
                     shape = DualTileShape
                 )
-                .pointerInput(onTap, onLongPress) {
-                    detectTapGestures(
-                        onTap = { onTap() },
-                        onLongPress = { onLongPress() }
-                    )
+                .pointerInput(onTap) {
+                    detectTapGestures(onTap = { onTap() })
                 }
         ) {
             AndroidView(
@@ -348,8 +338,26 @@ private fun DualViewColumn(
                 modifier = Modifier.fillMaxSize()
             )
 
+            // Quiet centered pause indicator only when user paused this screen
+            if (isPaused && tileError == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(if (compactDetails) 38.dp else 52.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PauseVectorIcon(
+                        color = Color.White,
+                        modifier = Modifier.size(if (compactDetails) 16.dp else 22.dp)
+                    )
+                }
+            }
+
             // Quiet corner buffering spinner only (no arrow, no text clutter)
-            if (isBuffering && tileError == null) {
+            if (isBuffering && !isPaused && tileError == null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -456,6 +464,12 @@ private fun DualViewColumn(
                                     append("Audio")
                                 }
                             }
+                            if (isPaused) {
+                                withStyle(SpanStyle(color = CinemaMuted)) { append(" · ") }
+                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)) {
+                                    append("Paused")
+                                }
+                            }
                         }
                         Text(
                             text = metaLine,
@@ -531,64 +545,5 @@ private fun DualViewMiniSpinner(color: Color) {
             useCenter = false,
             style = Stroke(width = strokePx, cap = StrokeCap.Round)
         )
-    }
-}
-
-@Composable
-internal fun PlayerMultiViewPanel(
-    currentMode: Int,
-    accent: Color,
-    firstOptionFocus: FocusRequester,
-    onSelectMode: (Int) -> Unit,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xE80A0A12))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Dual-Screen Layout",
-                color = Color.White,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Left / Right switches screen & audio · OK enlarges (zero buffer) · Hold OK full screen · Down menu",
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 10.5.sp
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TvActionButton(
-                label = "1 Screen",
-                primary = currentMode == 1,
-                compact = true,
-                accent = accent,
-                onClick = { onSelectMode(1) },
-                modifier = Modifier.focusRequester(firstOptionFocus)
-            )
-            TvActionButton(
-                label = "2 Screens",
-                primary = currentMode == 2,
-                compact = true,
-                accent = accent,
-                onClick = { onSelectMode(2) }
-            )
-            TvActionButton(
-                label = "Close",
-                compact = true,
-                onClick = onClose
-            )
-        }
     }
 }

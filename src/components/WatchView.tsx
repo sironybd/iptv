@@ -3,10 +3,10 @@ import Hls from 'hls.js';
 import {
   ArrowLeft,
   Check,
+  Columns2,
   Copy,
   ExternalLink,
   EyeOff,
-  LayoutGrid,
   Maximize,
   Minimize,
   Pause,
@@ -15,6 +15,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Square,
   Star,
   Tv,
   Volume2,
@@ -66,6 +67,9 @@ interface WatchViewProps {
   step4Mode?: PlayerStepMode;
   controlsTimeoutSeconds?: number;
   stripNavMode?: PlayerStripNavMode;
+  dualViewSplitPct?: number;
+  showRemoteHints?: boolean;
+  remoteHintsOpacity?: number;
   errorSkipSeconds?: number;
   showSkipNowButton?: boolean;
   showStayHereButton?: boolean;
@@ -94,6 +98,9 @@ export function WatchView({
   step4Mode = 'all',
   controlsTimeoutSeconds = 10,
   stripNavMode = 'instant',
+  dualViewSplitPct = 70,
+  showRemoteHints = true,
+  remoteHintsOpacity = 45,
   errorSkipSeconds = 3,
   showSkipNowButton = true,
   showStayHereButton = true,
@@ -168,12 +175,9 @@ export function WatchView({
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [multiViewMode, setMultiViewMode] = useState<MultiViewMode>(1);
-  const [multiViewPanelOpen, setMultiViewPanelOpen] = useState(false);
   const [multiViewSlots, setMultiViewSlots] = useState<IptvChannel[]>([]);
   const [focusedSlot, setFocusedSlot] = useState(0);
-  const [isSpotlight, setIsSpotlight] = useState(false);
-  const holdEnterTimerRef = useRef<number | null>(null);
-  const holdEnterFiredRef = useRef(false);
+  const [pausedSlots, setPausedSlots] = useState<[boolean, boolean]>([false, false]);
   const [zoomReturn, setZoomReturn] = useState<{
     mode: 2;
     slots: IptvChannel[];
@@ -327,7 +331,6 @@ export function WatchView({
   useEffect(() => {
     if (downStep === 0) {
       setSyncPanelOpen(false);
-      setMultiViewPanelOpen(false);
     }
   }, [downStep]);
 
@@ -347,19 +350,22 @@ export function WatchView({
     return result;
   };
 
+  const toggleActiveSlotPause = () => {
+    const safeIdx = focusedSlot === 1 ? 1 : 0;
+    setPausedSlots((prev) => {
+      const next: [boolean, boolean] = [prev[0], prev[1]];
+      next[safeIdx] = !next[safeIdx];
+      return next;
+    });
+  };
+
   const enterMultiViewMode = (nextMode: MultiViewMode) => {
-    setMultiViewPanelOpen(false);
     setSyncPanelOpen(false);
-    if (holdEnterTimerRef.current !== null) {
-      window.clearTimeout(holdEnterTimerRef.current);
-      holdEnterTimerRef.current = null;
-    }
-    holdEnterFiredRef.current = false;
     const clamped: MultiViewMode = nextMode === 2 ? 2 : 1;
     if (clamped === 1) {
       const activeCh = multiViewMode > 1 ? multiViewSlots[focusedSlot] ?? channel : channel;
       setMultiViewMode(1);
-      setIsSpotlight(false);
+      setPausedSlots([false, false]);
       setZoomReturn(null);
       if (activeCh.id !== channel.id) {
         onSelectChannel(activeCh);
@@ -377,7 +383,7 @@ export function WatchView({
     setErrorMsg(null);
     setMultiViewSlots(filled);
     setFocusedSlot(0);
-    setIsSpotlight(false);
+    setPausedSlots([false, false]);
     setZoomReturn(null);
     setMultiViewMode(2);
     setDownStep(0);
@@ -385,10 +391,7 @@ export function WatchView({
   };
 
   const zoomIntoMultiTile = (slotIdx: number) => {
-    if (holdEnterTimerRef.current !== null) {
-      window.clearTimeout(holdEnterTimerRef.current);
-      holdEnterTimerRef.current = null;
-    }
+    setSyncPanelOpen(false);
     const safeIdx = Math.max(0, Math.min(slotIdx, 1));
     setFocusedSlot(safeIdx);
     const target = multiViewSlots[safeIdx] ?? channel;
@@ -400,7 +403,7 @@ export function WatchView({
       });
     }
     setMultiViewMode(1);
-    setIsSpotlight(false);
+    setPausedSlots([false, false]);
     setDownStep(0);
     if (target.id !== channel.id) {
       onSelectChannel(target);
@@ -411,7 +414,7 @@ export function WatchView({
 
   const handleTapMultiTile = (slotIdx: number) => {
     if (focusedSlot === slotIdx) {
-      setIsSpotlight((prev) => !prev);
+      toggleActiveSlotPause();
     } else {
       setFocusedSlot(slotIdx);
     }
@@ -436,11 +439,21 @@ export function WatchView({
     teardownSlot(1);
     setMultiViewSlots(nextSlots);
     setFocusedSlot(targetIdx);
-    setIsSpotlight(false);
+    setPausedSlots([false, false]);
     setMultiViewMode(2);
     setZoomReturn(null);
     setDownStep(0);
     onSaveMultiViewSlots?.(nextSlots.map((c) => c.id));
+  };
+
+  const toggleDualScreenMode = () => {
+    if (multiViewMode === 2) {
+      zoomIntoMultiTile(focusedSlot);
+    } else if (zoomReturn) {
+      restoreMultiViewFromZoom();
+    } else {
+      enterMultiViewMode(2);
+    }
   };
 
   const handleAdjustSync = (nextMs: number) => {
@@ -1417,13 +1430,13 @@ export function WatchView({
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape' && !document.fullscreenElement) {
-        if (multiViewPanelOpen) setMultiViewPanelOpen(false);
-        else if (syncPanelOpen) setSyncPanelOpen(false);
+        if (syncPanelOpen) setSyncPanelOpen(false);
         else if (downStep > 0) setDownStep(0);
-        else if (multiViewMode === 2 && isSpotlight) setIsSpotlight(false);
-        else if (multiViewMode > 1) enterMultiViewMode(1);
         else if (zoomReturn) restoreMultiViewFromZoom();
         else onBack();
+      } else if (e.key === ' ' && multiViewMode === 2) {
+        e.preventDefault();
+        toggleActiveSlotPause();
       } else if (e.key === ' ' && multiViewMode === 1 && getActiveVideo()) {
         e.preventDefault();
         const video = getActiveVideo()!;
@@ -1517,16 +1530,9 @@ export function WatchView({
           bumpControlsTimer(false);
           stepInActiveStrip(1);
         }
-      } else if (e.key === 'Enter' && multiViewMode === 2 && downStep === 0 && !syncPanelOpen && !multiViewPanelOpen) {
+      } else if (e.key === 'Enter' && multiViewMode === 2 && downStep === 0 && !syncPanelOpen) {
         e.preventDefault();
-        if (!e.repeat) {
-          holdEnterFiredRef.current = false;
-          if (holdEnterTimerRef.current !== null) window.clearTimeout(holdEnterTimerRef.current);
-          holdEnterTimerRef.current = window.setTimeout(() => {
-            holdEnterFiredRef.current = true;
-            zoomIntoMultiTile(focusedSlot);
-          }, 550);
-        }
+        toggleActiveSlotPause();
       } else if (e.key === 'Enter' && downStep >= 2 && isConfirmStripNav) {
         e.preventDefault();
         const target = activeStripChannels[cursorStripIdx];
@@ -1554,29 +1560,8 @@ export function WatchView({
         }
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && multiViewMode === 2 && downStep === 0 && !syncPanelOpen && !multiViewPanelOpen) {
-        e.preventDefault();
-        if (holdEnterTimerRef.current !== null) {
-          window.clearTimeout(holdEnterTimerRef.current);
-          holdEnterTimerRef.current = null;
-        }
-        if (!holdEnterFiredRef.current) {
-          setIsSpotlight((prev) => !prev);
-        }
-        holdEnterFiredRef.current = false;
-      }
-    };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keyup', onKeyUp);
-      if (holdEnterTimerRef.current !== null) {
-        window.clearTimeout(holdEnterTimerRef.current);
-        holdEnterTimerRef.current = null;
-      }
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, [
     activeAllIdx,
     activeMode,
@@ -1598,9 +1583,7 @@ export function WatchView({
     frequentStripChannels,
     groupedByCategory,
     isConfirmStripNav,
-    isSpotlight,
     multiViewMode,
-    multiViewPanelOpen,
     multiViewSlots,
     onBack,
     orderedByCategory,
@@ -1693,7 +1676,7 @@ export function WatchView({
                   <DualViewStage
                     slots={multiViewSlots}
                     focusedSlot={focusedSlot}
-                    isSpotlight={isSpotlight}
+                    pausedSlots={pausedSlots}
                     menuOpen={downStep > 0}
                     categoryMap={categoryMap}
                     brandByChannelId={brandByChannelId}
@@ -1701,15 +1684,17 @@ export function WatchView({
                     nowTick={nowTick}
                     incognito={incognito}
                     volume={muted ? 0 : volume}
+                    splitActivePct={dualViewSplitPct}
                     onTapTile={handleTapMultiTile}
-                    onLongPressOrDoubleClick={zoomIntoMultiTile}
                   />
                 </div>
-                {downStep === 0 && (
-                  <p className="shrink-0 px-4 py-2 text-[11px] text-[#a8a8b8]/70">
-                    {isSpotlight
-                      ? 'Left / Right Switch Spotlight · OK Equal View · Hold OK / Double-Click Full Screen · Down Menu'
-                      : 'Left / Right Switch Screen · OK Enlarge (No Buffer) · Hold OK / Double-Click Full Screen · Down Menu'}
+                {downStep === 0 && showRemoteHints && (
+                  <p
+                    className="shrink-0 px-4 py-2 text-[11px] text-white"
+                    style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
+                  >
+                    Left / Right Switch Active ({Math.min(90, Math.max(50, Math.round(dualViewSplitPct)))}/
+                    {100 - Math.min(90, Math.max(50, Math.round(dualViewSplitPct)))}) · OK / Space Play / Pause · Down Menu
                   </p>
                 )}
               </div>
@@ -2068,50 +2053,9 @@ export function WatchView({
                   : 'max-h-[65%] justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent pt-10 backdrop-blur-[2px]'
               } ${downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
             >
-              {/* Step 1: Compact Menu Bar */}
+              {/* Step 1: Compact Icon-Only Menu Bar (identical in 1-screen & 2-screen) */}
               {downStep === 1 && (
                 <>
-                  {multiViewPanelOpen && (
-                    <div className="mb-3 rounded-xl border border-white/15 bg-black/85 p-3 shadow-2xl backdrop-blur-md">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold text-white">
-                            Dual-Screen Layout
-                          </p>
-                          <p className="text-[11px] text-white/70">
-                            Left / Right switches screen &amp; audio · OK enlarges (zero buffer) · Hold OK full screen · Down menu
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setMultiViewPanelOpen(false)}
-                          aria-label="Close multi-view panel"
-                          className="rounded-md p-1 text-white/75 hover:bg-white/15 hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        {([
-                          { mode: 1 as MultiViewMode, label: '1 Screen' },
-                          { mode: 2 as MultiViewMode, label: '2 Screens' },
-                        ]).map((opt) => (
-                          <button
-                            key={opt.mode}
-                            type="button"
-                            onClick={() => enterMultiViewMode(opt.mode)}
-                            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                              multiViewMode === opt.mode
-                                ? `${accentClass} text-white`
-                                : 'bg-white/10 text-white/90 hover:bg-white/20'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   {syncPanelOpen && (
                     <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
@@ -2194,10 +2138,18 @@ export function WatchView({
                           Audio +200ms
                         </button>
                       </div>
-                      <p className="mt-2 text-[10px] text-white/60">
-                        {syncStatusMsg ??
-                          'Audio too early: use Audio +ms · Audio behind video: use Video +ms'}
-                      </p>
+                      {syncStatusMsg ? (
+                        <p className="mt-2 text-[10px] text-white/60">{syncStatusMsg}</p>
+                      ) : (
+                        showRemoteHints && (
+                          <p
+                            className="mt-2 text-[10px] text-white"
+                            style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
+                          >
+                            Audio too early: use Audio +ms · Audio behind video: use Video +ms
+                          </p>
+                        )
+                      )}
                     </div>
                   )}
 
@@ -2208,148 +2160,164 @@ export function WatchView({
                   )}
 
                   <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-base font-bold text-white">
+                        {(multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel)?.name ?? channel.name}
+                      </p>
+                      <p className="truncate text-[11px] text-[#a8a8b8]">
+                        {(() => {
+                          const activeCh = (multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel;
+                          const activeCat = getDisplayCategory(activeCh, categoryMap, brandByChannelId);
+                          const activeEpg = getChannelEpgSnapshot(activeCh, epgMap, nowTick);
+                          return activeEpg
+                            ? `${activeCat} · ${activeEpg.now.title} (${formatTimeRange(activeEpg.now.startMs, activeEpg.now.stopMs)})`
+                            : `${activeCh.playlistName} · ${activeCat}`;
+                        })()}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {(() => {
+                        const isActivePlaying = multiViewMode === 2 ? !(pausedSlots[focusedSlot] ?? false) : playing;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (multiViewMode === 2) toggleActiveSlotPause();
+                              else togglePlay();
+                            }}
+                            aria-label={isActivePlaying ? 'Pause' : 'Play'}
+                            title={isActivePlaying ? 'Pause' : 'Play'}
+                            className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${accentClass}`}
+                          >
+                            {isActivePlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
-                        onClick={togglePlay}
-                        aria-label={playing ? 'Pause' : 'Play'}
-                        className="rounded-lg p-1.5 text-white transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
+                        onClick={toggleDualScreenMode}
+                        aria-label={multiViewMode === 2 ? 'Switch to 1 screen' : 'Switch to 2 screens'}
+                        title={multiViewMode === 2 ? 'Switch to 1 screen (stops other channel)' : 'Switch to 2 screens'}
+                        className={`flex h-9 w-9 items-center justify-center rounded-full transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${
+                          multiViewMode === 2
+                            ? `${accentClass} text-white`
+                            : 'bg-[#252530] text-white/90 ring-1 ring-white/10'
+                        }`}
                       >
-                        {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 fill-current" />}
+                        {multiViewMode === 2 ? <Square className="h-4 w-4" /> : <Columns2 className="h-4 w-4" />}
                       </button>
-                      {prevChannel && prevChannel.id !== channel.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncPanelOpen((prev) => !prev);
+                          bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
+                        }}
+                        aria-label="Audio sync"
+                        title="Audio / video sync"
+                        className={`flex h-9 w-9 items-center justify-center rounded-full transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${
+                          syncPanelOpen || currentSyncMs !== 0
+                            ? `${accentClass} text-white`
+                            : 'bg-[#252530] text-white/90 ring-1 ring-white/10'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = ((multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel).id;
+                          onToggleFavorite(targetId);
+                        }}
+                        aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
+                        title={isFav ? 'Favorited' : 'Favorite'}
+                        className={`flex h-9 w-9 items-center justify-center rounded-full transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${
+                          favorites.has(((multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel).id)
+                            ? 'bg-amber-600 text-amber-100'
+                            : 'bg-[#252530] text-white/90 ring-1 ring-white/10'
+                        }`}
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            favorites.has(((multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel).id)
+                              ? 'fill-current'
+                              : ''
+                          }`}
+                        />
+                      </button>
+                      {onHideChannel && (
                         <button
                           type="button"
-                          onClick={() => switchChannelKeepStep(prevChannel, 1, false, -1)}
-                          aria-label="Previous channel"
-                          className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
+                          onClick={() => {
+                            const targetId = ((multiViewMode === 2 ? multiViewSlots[focusedSlot] : channel) ?? channel).id;
+                            onHideChannel(targetId);
+                          }}
+                          aria-label="Hide channel"
+                          title="Hide channel"
+                          className="flex h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none"
                         >
-                          <SkipBack className="h-4 w-4" />
-                        </button>
-                      )}
-                      {nextChannel && nextChannel.id !== channel.id && (
-                        <button
-                          type="button"
-                          onClick={() => switchChannelKeepStep(nextChannel, 1, false, 1)}
-                          aria-label="Next channel"
-                          className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
-                        >
-                          <SkipForward className="h-4 w-4" />
+                          <EyeOff className="h-4 w-4" />
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={toggleMute}
                         aria-label={muted ? 'Unmute' : 'Mute'}
-                        className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
+                        title={muted ? 'Unmute' : 'Mute'}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none"
                       >
                         {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                       </button>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={muted ? 0 : volume}
-                        onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                        aria-label="Volume"
-                        className="hidden h-1 w-20 accent-white sm:block"
-                      />
-                      <span className="ml-1 whitespace-nowrap text-xs font-medium text-white/85">
-                        {multiViewMode > 1 ? `SCREEN ${focusedSlot + 1} · LIVE` : 'LIVE'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavorite(channel.id)}
-                        aria-label={favorites.has(channel.id) ? 'Remove from favorites' : 'Add to favorites'}
-                        title={favorites.has(channel.id) ? 'Favorited' : 'Favorite'}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none ${
-                          favorites.has(channel.id)
-                            ? 'bg-amber-500/25 text-amber-300 hover:bg-amber-500/35'
-                            : 'text-white/85 hover:bg-[#f1f1f1] hover:text-[#0f0f0f]'
-                        }`}
-                      >
-                        <Star className={`h-3.5 w-3.5 ${favorites.has(channel.id) ? 'fill-amber-400 text-amber-400' : ''}`} />
-                        <span className="hidden sm:inline">{favorites.has(channel.id) ? 'Favorited' : 'Favorite'}</span>
-                      </button>
-                      {onHideChannel && (
+                      {prevChannel && prevChannel.id !== channel.id && multiViewMode === 1 && (
                         <button
                           type="button"
-                          onClick={() => onHideChannel(channel.id)}
-                          aria-label="Hide channel"
-                          title="Hide channel and play next"
-                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
+                          onClick={() => switchChannelKeepStep(prevChannel, 1, false, -1)}
+                          aria-label="Previous channel"
+                          title="Previous channel"
+                          className="hidden h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] sm:flex"
                         >
-                          <EyeOff className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">Hide</span>
+                          <SkipBack className="h-4 w-4" />
+                        </button>
+                      )}
+                      {nextChannel && nextChannel.id !== channel.id && multiViewMode === 1 && (
+                        <button
+                          type="button"
+                          onClick={() => switchChannelKeepStep(nextChannel, 1, false, 1)}
+                          aria-label="Next channel"
+                          title="Next channel"
+                          className="hidden h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] sm:flex"
+                        >
+                          <SkipForward className="h-4 w-4" />
+                        </button>
+                      )}
+                      {multiViewMode === 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setReloadNonce((n) => n + 1)}
+                          aria-label="Reload stream"
+                          title="Reload stream"
+                          className="hidden h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] sm:flex"
+                        >
+                          <RotateCw className="h-4 w-4" />
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setSyncPanelOpen(false);
-                          setMultiViewPanelOpen((prev) => !prev);
-                          bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
-                        }}
-                        aria-label="Multi-View layout"
-                        title="Switch between 1 or 2 screens"
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none ${
-                          multiViewPanelOpen || multiViewMode > 1
-                            ? incognito
-                              ? 'bg-indigo-500/35 text-indigo-200 hover:bg-indigo-500/50'
-                              : 'bg-[#e50914]/35 text-red-200 hover:bg-[#e50914]/50'
-                            : 'text-white/85 hover:bg-[#f1f1f1] hover:text-[#0f0f0f]'
-                        }`}
-                      >
-                        <LayoutGrid className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">
-                          {multiViewMode === 1 ? 'Multi-View' : `${multiViewMode} Screens`}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMultiViewPanelOpen(false);
-                          setSyncPanelOpen((prev) => !prev);
-                          bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
-                        }}
-                        aria-label="Audio and video sync"
-                        title="Per-channel audio/video sync"
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none ${
-                          syncPanelOpen || currentSyncMs !== 0
-                            ? incognito
-                              ? 'bg-indigo-500/35 text-indigo-200 hover:bg-indigo-500/50'
-                              : 'bg-[#e50914]/35 text-red-200 hover:bg-[#e50914]/50'
-                            : 'text-white/85 hover:bg-[#f1f1f1] hover:text-[#0f0f0f]'
-                        }`}
-                      >
-                        <SlidersHorizontal className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline tabular-nums">
-                          {currentSyncMs === 0
-                            ? 'Sync'
-                            : currentSyncMs > 0
-                            ? `Audio +${currentSyncMs}ms`
-                            : `Video +${Math.abs(currentSyncMs)}ms`}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReloadNonce((n) => n + 1)}
-                        aria-label="Reload stream"
-                        className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
-                      >
-                        <RotateCw className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
                         onClick={toggleFullscreen}
-                        aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                        className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-[#f1f1f1] hover:text-[#0f0f0f] focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none"
+                        aria-label={isFullscreen ? 'Exit fullscreen' : 'Browser fullscreen'}
+                        title={isFullscreen ? 'Exit fullscreen' : 'Browser fullscreen'}
+                        className="hidden h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] sm:flex"
                       >
                         {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onBack}
+                        aria-label="Close player"
+                        title="Close player"
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-[#252530] text-white/90 ring-1 ring-white/10 transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none"
+                      >
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -2373,16 +2341,26 @@ export function WatchView({
                         : `All Channels · ${currentEffectiveCategory} (${inCategoryIdx + 1}/${currentCategoryChannels.length})`}
                     </span>
                     <span className="shrink-0 pl-2 text-[#b4b4be] tabular-nums">
-                      {cursorStripIdx + 1}/{activeStripChannels.length} ·{' '}
-                      {isConfirmStripNav
-                        ? '← / → move · OK to play'
-                        : activeMode === 'category'
-                        ? categoryNames.length > 1
-                          ? '← prev cat · → next cat'
-                          : '← prev · → next'
-                        : activeMode === 'recent'
-                        ? '← prev · → next'
-                        : '← / → switch'}
+                      <span>
+                        {cursorStripIdx + 1}/{activeStripChannels.length}
+                      </span>
+                      {showRemoteHints && (
+                        <span
+                          className="text-white"
+                          style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
+                        >
+                          {' · '}
+                          {isConfirmStripNav
+                            ? '← / → move · OK to play'
+                            : activeMode === 'category'
+                            ? categoryNames.length > 1
+                              ? '← prev cat · → next cat'
+                              : '← prev · → next'
+                            : activeMode === 'recent'
+                            ? '← prev · → next'
+                            : '← / → switch'}
+                        </span>
+                      )}
                     </span>
                   </div>
                   <div ref={stripScrollRef} className="overflow-x-auto pb-1">

@@ -643,6 +643,9 @@ private fun CinemaHubPlayerRoute(
         step4Mode = state.playerStep4Mode,
         controlsTimeoutSeconds = state.playerControlsTimeoutSeconds,
         stripNavMode = state.playerStripNavMode,
+        dualViewSplitPct = state.dualViewSplitPct,
+        showRemoteHints = state.showRemoteHints,
+        remoteHintsOpacity = state.remoteHintsOpacity,
         errorSkipSeconds = state.errorSkipSeconds,
         showSkipNowButton = state.showSkipNowButton,
         showStayHereButton = state.showStayHereButton,
@@ -657,7 +660,7 @@ private fun CinemaHubPlayerRoute(
         },
         savedMultiViewSlots = target.multiViewSlots,
         onSaveMultiViewSlots = { slotIds ->
-            val clean = slotIds.filter { it.isNotBlank() }.take(4)
+            val clean = slotIds.filter { it.isNotBlank() }.take(2)
             target.multiViewSlots = clean
             scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveMultiViewSlots(wScope, clean) } }
         },
@@ -1054,6 +1057,9 @@ private fun CinemaHubSettingsRoute(
         playerStep4Mode = state.playerStep4Mode,
         playerControlsTimeoutSeconds = state.playerControlsTimeoutSeconds,
         playerStripNavMode = state.playerStripNavMode,
+        dualViewSplitPct = state.dualViewSplitPct,
+        showRemoteHints = state.showRemoteHints,
+        remoteHintsOpacity = state.remoteHintsOpacity,
         showHomeFavorites = state.showHomeFavorites,
         showHomeFrequent = state.showHomeFrequent,
         showHomeRecent = state.showHomeRecent,
@@ -1126,6 +1132,20 @@ private fun CinemaHubSettingsRoute(
             val clean = if (mode == "confirm") "confirm" else "instant"
             state.playerStripNavMode = clean
             scope.launch { prefsRepo.savePlayerStripNavMode(clean) }
+        },
+        onSetDualViewSplitPct = { pct ->
+            val clean = pct.coerceIn(50, 90)
+            state.dualViewSplitPct = clean
+            scope.launch { prefsRepo.saveDualViewSplitPct(clean) }
+        },
+        onSetShowRemoteHints = { show ->
+            state.showRemoteHints = show
+            scope.launch { prefsRepo.saveShowRemoteHints(show) }
+        },
+        onSetRemoteHintsOpacity = { opacity ->
+            val clean = opacity.coerceIn(10, 100)
+            state.remoteHintsOpacity = clean
+            scope.launch { prefsRepo.saveRemoteHintsOpacity(clean) }
         },
         onToggleHomeFavorites = {
             val next = !state.showHomeFavorites

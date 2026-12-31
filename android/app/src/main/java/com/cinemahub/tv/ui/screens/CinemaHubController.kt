@@ -540,6 +540,9 @@ internal suspend fun runProgressiveAppBoot(
     state.playerStep4Mode = boot.playerStep4Mode
     state.playerControlsTimeoutSeconds = boot.playerControlsTimeoutSeconds
     state.playerStripNavMode = boot.playerStripNavMode
+    state.dualViewSplitPct = boot.dualViewSplitPct
+    state.showRemoteHints = boot.showRemoteHints
+    state.remoteHintsOpacity = boot.remoteHintsOpacity
     state.showHomeFavorites = boot.showHomeFavorites
     state.showHomeFrequent = boot.showHomeFrequent
     state.showHomeRecent = boot.showHomeRecent
