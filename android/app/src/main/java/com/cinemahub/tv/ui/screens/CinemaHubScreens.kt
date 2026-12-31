@@ -655,6 +655,12 @@ private fun CinemaHubPlayerRoute(
             target.channelSyncOffsets = next
             scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveChannelSyncOffsets(wScope, next) } }
         },
+        savedMultiViewSlots = target.multiViewSlots,
+        onSaveMultiViewSlots = { slotIds ->
+            val clean = slotIds.filter { it.isNotBlank() }.take(4)
+            target.multiViewSlots = clean
+            scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveMultiViewSlots(wScope, clean) } }
+        },
         incognito = wScope == PlaylistScope.INCOGNITO,
         onToggleFavorite = { toggleFavoriteChannel(state, scope, prefsRepo, wScope, it) },
         onHideChannel = { hideScopeChannel(state, scope, prefsRepo, wScope, it) },
@@ -944,6 +950,7 @@ private fun CinemaHubIncognitoRoute(
             state.inc.favoriteSnapshots = emptyMap()
             state.inc.hiddenIds = emptySet()
             state.inc.hiddenSnapshots = emptyMap()
+            state.inc.multiViewSlots = emptyList()
             state.inc.watchCounts = emptyMap()
             state.inc.channelSyncOffsets = emptyMap()
             state.inc.epgMap = emptyMap()

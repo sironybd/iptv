@@ -765,6 +765,8 @@ export default function App() {
           epgMap={activeWatch.scope === 'incognito' ? store.incEpgMap : store.epgMap}
           syncOffsets={activeWatch.scope === 'incognito' ? store.incChannelSyncOffsets : store.channelSyncOffsets}
           onSetSyncOffset={(chId, offsetMs) => store.setChannelSyncOffset(activeWatch.scope, chId, offsetMs)}
+          savedMultiViewSlots={activeWatch.scope === 'incognito' ? store.incMultiViewSlots : store.multiViewSlots}
+          onSaveMultiViewSlots={(ids) => store.setMultiViewSlots(activeWatch.scope, ids)}
           nowTick={store.nowTick}
           incognito={activeWatch.scope === 'incognito'}
           onBack={() => setActiveWatch(null)}

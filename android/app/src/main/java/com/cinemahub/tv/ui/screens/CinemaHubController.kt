@@ -490,6 +490,7 @@ internal fun deleteProfile2Data(
     state.inc.favoriteSnapshots = emptyMap()
     state.inc.hiddenIds = emptySet()
     state.inc.hiddenSnapshots = emptyMap()
+    state.inc.multiViewSlots = emptyList()
     state.inc.watchCounts = emptyMap()
     state.inc.recentIds = emptyList()
     state.inc.channelSyncOffsets = emptyMap()
@@ -603,6 +604,13 @@ internal suspend fun runProgressiveAppBoot(
     }
 
     state.bootLoaded = true
+
+    val stdMultiSlots = runCatching { prefsRepo.loadMultiViewSlots(PlaylistScope.STANDARD) }.getOrDefault(emptyList())
+    state.std.multiViewSlots = stdMultiSlots
+    if (!expired) {
+        val incMultiSlots = runCatching { prefsRepo.loadMultiViewSlots(PlaylistScope.INCOGNITO) }.getOrDefault(emptyList())
+        state.inc.multiViewSlots = incMultiSlots
+    }
 
     val fullStd = runCatching {
         val fullStdCached = prefsRepo.loadCachedChannels(PlaylistScope.STANDARD)

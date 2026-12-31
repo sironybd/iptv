@@ -1,7 +1,24 @@
 # IPTV — Smart Android TV App
 
 Live static preview & APK download page: **https://sironybd.github.io/iptv/**  
-Direct APK release link (built by GitHub Actions): **https://github.com/sironybd/iptv/releases/download/latest/IPTV-AndroidTV.apk**
+Direct APK release link (built by GitHub Actions): **https://github.com/sironybd/iptv/releases/download/latest/IPTV-AndroidTV.apk**  
+Remix / AI rebuild guide (Easy non-tech + Full technical): **[`rimix this app with ai.md`](./rimix%20this%20app%20with%20ai.md)**
+
+## Highlights
+- **Smart 4-Step Remote Controller**: Press **Down** or **OK** while watching for Play/Pause, per-channel Audio Sync, Favorite, Hide, and **Multi-View** (Step 1), plus customizable quick channel strips in Steps 2–4.
+- **Smooth Left-Center Strip Scrolling & Two Browse Modes**: Switch between **Way 1 (Auto-load on Left/Right)** and **Way 2 (Move highlight, press OK to load)** in **Settings → Player & Remote**. Channels glide smoothly around the left-center slot.
+- **Multi-View (2 Screens & 4 Screens)** in both **Main** and **Private** profiles:
+  - **2 Screens**: Side-by-side (`Screen 1` left, `Screen 2` right).
+  - **4 Screens**: 2×2 grid (`Screen 1`–`Screen 4`).
+  - Only the selected screen plays sound; the other screens stay muted.
+  - **1st OK** selects a screen for the 4-step menu so you can swap just that slot's channel. **2nd OK** opens it full screen.
+  - Press **Back** from full screen to return to Multi-View **keeping the channel you switched to** (e.g., watching `a, b, c, d` → zoom `a` → switch to `f` → Back → **`f, b, c, d`**).
+  - Separate saved screen layouts for Main and Private profiles, with low-RAM tuning for 2 GB TV boxes.
+- **Seamless Channel Switching & Clean Buffering**: Preloads the next channel in the background before switching (zero black flash) with a light **6s/18s** buffer profile. Same-channel buffering shows a quiet top-left spinner (no arrow), while switching shows the next channel logo inside a spinning ring.
+- **Private Profile (Profile 2)**: Optional separate PIN-locked workspace with its own playlists, favorites, history, Multi-View slots, and optional auto-delete timer.
+- **100% In-App Backup & Restore**: Saves to a fixed **`iptv-data-backup.json`** file in public **Downloads** (overwrites the previous backup to save space) without needing an external file manager app. Restore still detects older dated `iptv-data-backup-*.json` files and USB drives.
+- **In-App Updates**: Check, download, and install newer APK builds directly inside **Settings → Profile & Data** using consistent `com.sirony.iptv` signing so updates install cleanly in place.
+- **Google TV-Style Web Preview**: Interactive browser preview in `/src/` mirroring the TV layout, stadium-pill controls, Multi-View grid, Backup dialogs, and App Updates card.
 
 ## GitHub Pages Setup (One-Time Setting)
 1. Open **Settings → Pages** in `sironybd/iptv`.
@@ -9,16 +26,15 @@ Direct APK release link (built by GitHub Actions): **https://github.com/sironybd
 3. Save and wait ~30–60 seconds — `https://sironybd.github.io/iptv/` will load the static preview & APK download page.
 
 ## Automated Android TV APK Build
-The full Kotlin + Jetpack Compose for TV + Media3 ExoPlayer Android Studio project lives inside **`/android/`**.
-Every push to `main` triggers **`.github/workflows/build-apk.yml`**, which compiles `IPTV-AndroidTV.apk` with an auto-incrementing version code and automatically publishes it to **Releases (`latest`)** and workflow **Artifacts**.
+The full Kotlin + Jetpack Compose for TV + Media3 ExoPlayer Android Studio project lives inside **`/android/`** (`applicationId = "com.sirony.iptv"`).  
+Every push to `main` triggers **`.github/workflows/build-apk.yml`**, which builds a release-signed **`IPTV-AndroidTV.apk`** (using the fixed PKCS#12 keystore `android/app/iptv-release.p12` so future updates install smoothly over old builds), increments the version code, and publishes both **`IPTV-AndroidTV.apk`** and **`version.json`** to **Releases (`latest`)** and workflow **Artifacts**.
 
-## Reinstall Tip (Backup & Restore)
-If Android TV shows an update conflict when installing a newer APK, use **Settings → Backup & Restore → Export Data** first (backups are saved safely to public **Download** folder so they never get deleted when uninstalling the app), uninstall the old app, install the new `IPTV-AndroidTV.apk`, and tap **Import Data**.
+## Backup & Restore Tip
+Use **Settings → Profile & Data → Export Data** anytime to save **`iptv-data-backup.json`** in your TV's public **Downloads** folder (or a chosen USB/custom folder). Backups survive app uninstalls. If you ever switch devices or reinstall manually, just open **Restore Backup** to pick **`iptv-data-backup.json`** (or any older dated backup file).
 
 ## Install on Xiaomi TV Box / Google TV
 ```bash
 adb connect <TV_BOX_IP>:5555
 adb install -r IPTV-AndroidTV.apk
 ```
-Or download `IPTV-AndroidTV.apk` from the static page and install it from USB / Send Files to TV.
-
+Or download `IPTV-AndroidTV.apk` from the static page and install it from USB / Send Files to TV. After installing once, future updates can be installed directly inside the app under **Settings → Profile & Data → App Updates**.

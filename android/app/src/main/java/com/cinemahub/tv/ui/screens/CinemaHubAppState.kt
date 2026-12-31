@@ -27,6 +27,7 @@ internal class ScopeCatalogState(initialPlaylists: List<IptvPlaylist>) {
     var favoriteIds by mutableStateOf<Set<String>>(emptySet())
     var favoriteSnapshots by mutableStateOf<Map<String, IptvChannel>>(emptyMap())
     var recentIds by mutableStateOf<List<String>>(emptyList())
+    var multiViewSlots by mutableStateOf<List<String>>(emptyList())
     var watchCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var channelSyncOffsets by mutableStateOf<Map<String, Int>>(emptyMap())
     var hiddenIds by mutableStateOf<Set<String>>(emptySet())

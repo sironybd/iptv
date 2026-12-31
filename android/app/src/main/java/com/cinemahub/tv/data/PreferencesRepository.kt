@@ -226,6 +226,8 @@ class PreferencesRepository(private val context: Context) {
         val incPinHash = stringPreferencesKey("inc_pin_hash")
         val incFileChannels = stringPreferencesKey("inc_file_channels_json")
         val stdFileChannels = stringPreferencesKey("std_file_channels_json")
+        val multiViewSlots = stringPreferencesKey("std_multiview_slots_json")
+        val incMultiViewSlots = stringPreferencesKey("inc_multiview_slots_json")
         val profile2Enabled = booleanPreferencesKey("profile2_enabled")
         val profile2Name = stringPreferencesKey("profile2_name")
         val profile2AutoDeleteDays = intPreferencesKey("profile2_autodelete_days")
@@ -1116,6 +1118,17 @@ class PreferencesRepository(private val context: Context) {
         context.iptvDataStore.edit { it[key] = encodeStringList(recent.take(40)) }
     }
 
+    suspend fun loadMultiViewSlots(scope: PlaylistScope): List<String> {
+        val key = if (scope == PlaylistScope.INCOGNITO) Keys.incMultiViewSlots else Keys.multiViewSlots
+        val raw = safePrefsFlow().map { it[key] }.first() ?: return emptyList()
+        return decodeStringList(raw).take(4)
+    }
+
+    suspend fun saveMultiViewSlots(scope: PlaylistScope, slotIds: List<String>) {
+        val key = if (scope == PlaylistScope.INCOGNITO) Keys.incMultiViewSlots else Keys.multiViewSlots
+        context.iptvDataStore.edit { it[key] = encodeStringList(slotIds.filter { id -> id.isNotBlank() }.take(4)) }
+    }
+
     suspend fun saveBackupFolder(id: String, path: String, label: String) {
         context.iptvDataStore.edit {
             it[Keys.backupFolderId] = id
@@ -1255,6 +1268,7 @@ class PreferencesRepository(private val context: Context) {
             it.remove(Keys.incHiddenIds)
             it.remove(Keys.incPinHash)
             it.remove(Keys.incFileChannels)
+            it.remove(Keys.incMultiViewSlots)
         }
         runCatching {
             File(context.filesDir, "iptv_incognito_favorite_snapshots.json").delete()
@@ -1272,6 +1286,7 @@ class PreferencesRepository(private val context: Context) {
             it.remove(Keys.incHiddenIds)
             it.remove(Keys.incPinHash)
             it.remove(Keys.incFileChannels)
+            it.remove(Keys.incMultiViewSlots)
             it[Keys.profile2Enabled] = false
             it.remove(Keys.profile2Name)
             it[Keys.profile2AutoDeleteDays] = 0

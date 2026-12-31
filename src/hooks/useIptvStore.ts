@@ -78,6 +78,8 @@ const STORAGE = {
   profile2LastUsedAt: 'iptv_profile2_last_used_v1',
   channelSyncOffsets: 'iptv_channel_sync_offsets_v1',
   incChannelSyncOffsets: 'iptv_inc_channel_sync_offsets_v1',
+  multiViewSlots: 'iptv_multiview_slots_v1',
+  incMultiViewSlots: 'iptv_inc_multiview_slots_v1',
 };
 
 const IDB_NAME = 'cinemahub_iptv_cache_v1';
@@ -418,6 +420,14 @@ export function useIptvStore() {
   const [incRecentIds, setIncRecentIds] = useState<string[]>(() =>
     readJson<string[]>(STORAGE.incRecent, [])
   );
+  const [multiViewSlots, setMultiViewSlotsState] = useState<string[]>(() => {
+    const raw = readJson<string[]>(STORAGE.multiViewSlots, []);
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 4) : [];
+  });
+  const [incMultiViewSlots, setIncMultiViewSlotsState] = useState<string[]>(() => {
+    const raw = readJson<string[]>(STORAGE.incMultiViewSlots, []);
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id).slice(0, 4) : [];
+  });
   const [incWatchCounts, setIncWatchCounts] = useState<Record<string, number>>(() =>
     readJson<Record<string, number>>(STORAGE.incWatchCounts, {})
   );
@@ -651,6 +661,8 @@ export function useIptvStore() {
   useEffect(() => writeJson(STORAGE.incFavoriteSnapshots, incFavoriteSnapshots), [incFavoriteSnapshots]);
   useEffect(() => writeJson(STORAGE.incFavorites, incFavorites), [incFavorites]);
   useEffect(() => writeJson(STORAGE.incRecent, incRecentIds.slice(0, 40)), [incRecentIds]);
+  useEffect(() => writeJson(STORAGE.multiViewSlots, multiViewSlots.slice(0, 4)), [multiViewSlots]);
+  useEffect(() => writeJson(STORAGE.incMultiViewSlots, incMultiViewSlots.slice(0, 4)), [incMultiViewSlots]);
   useEffect(() => writeJson(STORAGE.incWatchCounts, incWatchCounts), [incWatchCounts]);
   useEffect(() => writeJson(STORAGE.incChannelSyncOffsets, incChannelSyncOffsets), [incChannelSyncOffsets]);
   useEffect(() => writeJson(STORAGE.incHidden, incHiddenIds), [incHiddenIds]);
@@ -1613,6 +1625,7 @@ export function useIptvStore() {
     setIncFavorites([]);
     setIncFavoriteSnapshots({});
     setIncRecentIds([]);
+    setIncMultiViewSlotsState([]);
     setIncWatchCounts({});
     setIncChannelSyncOffsets({});
     setIncHiddenIds([]);
@@ -1623,9 +1636,19 @@ export function useIptvStore() {
     try {
       localStorage.removeItem(STORAGE.incEpg);
       localStorage.removeItem(STORAGE.incChannelSyncOffsets);
+      localStorage.removeItem(STORAGE.incMultiViewSlots);
     } catch {
       // Ignore
     }
+  }, []);
+
+  const setMultiViewSlots = useCallback((scope: PlaylistScope, slotIds: string[]) => {
+    const clean = slotIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 4);
+    const setter = scope === 'incognito' ? setIncMultiViewSlotsState : setMultiViewSlotsState;
+    setter((prev) => {
+      if (prev.length === clean.length && prev.every((id, idx) => id === clean[idx])) return prev;
+      return clean;
+    });
   }, []);
 
   const setChannelSyncOffset = useCallback((scope: PlaylistScope, channelId: string, offsetMs: number) => {
@@ -2624,6 +2647,9 @@ export function useIptvStore() {
     incFavorites,
     incFavoriteChannels,
     incRecentIds,
+    multiViewSlots,
+    incMultiViewSlots,
+    setMultiViewSlots,
     incWatchCounts,
     incChannelSyncOffsets,
     incEpgMap,
