@@ -44,24 +44,26 @@ In **Settings → Player & Remote**, choose how **Left / Right** behaves inside 
 - **Way 1 — Auto-Load (Default)**: Every press of Left or Right immediately starts loading the highlighted channel.
 - **Way 2 — Move First, OK to Load**: Move the highlight freely across the bar while the current channel keeps playing, then press **OK** to switch when you find the one you want.
 
-### 6. Multi-View: Watch 2 or 4 Channels at the Same Time
+### 6. Multi-View: Watch 2 or 3 Channels Side-by-Side
 Works in **both** the **Main Profile** and the **Private Profile**!
 - Open **Step 1** while watching and choose **`Multi-View`**.
 - Pick one of three layouts:
   - **`1 Screen`** — normal full screen.
-  - **`2 Screens`** — **side-by-side** (`Screen 1` left, `Screen 2` right). When you open the bottom menu, both videos sit comfortably in the upper area.
-  - **`4 Screens`** — **2×2 grid** (`Screen 1` top-left, `Screen 2` top-right, `Screen 3` bottom-left, `Screen 4` bottom-right).
-- **Sound**: Only the screen you currently selected plays sound. The other screens are automatically muted so you don't hear noise on top of noise.
-- **How the OK Button Works (Super Simple 2-Step Rule)**:
-  - **1st OK** (or pressing **Down**) selects that screen and opens the normal **1–4 step menu** for it (the header says `Screen 1 · ...`, `Screen 2 · ...`, etc.). Picking another channel changes **only that screen** while the other live channels keep playing!
-  - **2nd OK** on the same already-selected screen expands it to **Full Screen**.
+  - **`2 Screens`** — **2 equal 16:9 screens side-by-side** locked in the upper half of the TV.
+  - **`3 Screens`** — **3 equal 16:9 screens side-by-side** in one clean row across the upper area of the TV.
+- **No Jumping or Shrinking**: All channel details, live show progress, screen list, and the 4-step menu live cleanly in the **fixed area below the videos**. Opening or closing the menu never moves or shrinks your picture!
+- **Sound**: Only the screen you currently selected plays sound. The other screen(s) are automatically muted.
+- **One Simple Remote Rule (Same on Every Screen)**:
+  - **`Left / Right`** moves between screens and switches audio immediately.
+  - **`Down`** always opens the **4-step menu** below the videos so you can swap **only that screen's channel** while the others keep playing.
+  - **`OK`** zooms straight into **Full Screen**.
 - **Coming Back From Full Screen Keeps Your New Channel**:
-  - Example: Suppose your 4 screens are showing channels **`a, b, c, d`**.
+  - Example: Suppose your 3 screens are showing channels **`a, b, c`**.
   - You zoom into **`a`** (full screen), then switch to channel **`f`**.
-  - Press **Back** to return to 4 screens — now your 4 screens show **`f, b, c, d`**!
+  - Press **Back** to return to 3 screens — now your 3 screens show **`f, b, c`**!
   - *(If `f` was already playing in one of the other boxes, the app neatly swaps them so you don't end up with the same channel twice.)*
 - **Separate Memory**: Main and Private profiles remember their own Multi-View channels separately.
-- **Built for 2 GB TV Boxes**: Multi-View automatically lowers video quality slightly (`720p` for 2 screens, `480p` for 4 screens) so your TV box stays smooth without freezing.
+- **Built for 2 GB TV Boxes**: Multi-View automatically tunes video quality (`720p` for 2 screens, `540p` for 3 screens) so your TV box stays smooth without freezing.
 
 ### 7. Private Profile (Profile 2)
 - An optional second, completely separate space inside the app.
@@ -94,7 +96,7 @@ Please keep these things exactly the same unless I ask to change them:
 - The left sidebar stays closed until I press Left at the edge.
 - Switching channels loads quietly in the background with no black flash.
 - The 4-step Down menu works the same (Step 1 controls + Steps 2–4 smooth channel bars).
-- Multi-View lets me watch 2 channels side-by-side or 4 channels in a 2×2 grid, plays sound from only the selected screen, uses 1st OK to pick a screen for the menu / 2nd OK for full screen, and keeps my new channel when I press Back from full screen (a,b,c,d -> zoom a -> f -> Back -> f,b,c,d).
+- Multi-View lets me watch 2 or 3 equal 16:9 channels side-by-side in a fixed upper row with all details and the 4-step menu fixed below (no jumping or shrinking), plays sound from only the selected screen, uses Left/Right to switch screens, Down to open the menu, OK to zoom full screen, and keeps my new channel when I press Back from full screen (a,b,c -> zoom a -> f -> Back -> f,b,c).
 - Main and Private profiles stay completely separate (including Multi-View slots).
 - Backup saves inside the app as "iptv-data-backup.json" and overwrites the old one to save space, while Restore still finds older backups too.
 - In-app Updates install cleanly over the old app.
@@ -179,7 +181,7 @@ Native Google TV dark aesthetic with matte surfaces, hairline borders, and stadi
   - `HomeAndCatalogScreens.kt` — `HomeIptvScreen` (shelves, search bar, voice search, Hold-OK quick menu) and `FavoritesIptvScreen`.
   - `LiveTvAndSearchScreens.kt` — `PlaylistsIptvScreen`, `IncognitoWorkspaceScreen` (Profile 2), `SearchIptvScreen`, and `TvTextField` (click-to-activate keyboard).
   - `DetailsAndPlayerScreens.kt` — `IptvPlayerScreen`: standby load-first-then-switch `PlayerHolder`, `ChannelAudioDelayProcessor`, 4-step Down controller, Step 1 `Multi-View` inline picker, `restoreMultiViewFromZoom()`, virtualized left-center `LazyRow` strips, same-channel vs directional loading indicators, and auto-skip error overlay.
-  - `MultiViewPlayer.kt` — Dedicated `2`-screen side-by-side & `4`-screen 2×2 player pool with shared `DefaultHttpDataSource.Factory`, adaptive track caps, per-tile audio muting, lifecycle pause/resume, isolated per-tile error/Retry overlay, and immediate `DisposableEffect` decoder release.
+  - `MultiViewPlayer.kt` — Dedicated `2`-screen & `3`-screen side-by-side fixed upper 16:9 row (`MultiViewStageRow`) + calm lower details view (`MultiViewIdleDetailsPanel`), shared `DefaultHttpDataSource.Factory`, `720p` / `540p` adaptive track caps, per-tile audio muting, lifecycle pause/resume, isolated per-tile error/Retry overlay, and immediate `DisposableEffect` decoder release.
   - `SettingsScreen.kt` — 4-tab Google TV settings interface.
   - `AppUpdatesCard.kt` — In-app update check / progress / install card inside `Settings → Profile & Data`.
   - `BackupDialogs.kt` — Modal Compose `Dialog` + `BackHandler` + `focusGroup()` for `BackupFolderPickerDialog` and `BackupFileChooserDialog` (prevents focus leaking to background or Back exiting the app).
@@ -190,7 +192,7 @@ Native Google TV dark aesthetic with matte surfaces, hairline borders, and stadi
 - `src/App.tsx` — Root shell, Google TV sidebar rail, routing, keyboard/D-pad handlers.
 - `src/hooks/useIptvStore.ts` — Persistent store (`localStorage`), separate Standard & Incognito state, `playerStripNavMode`, `multiViewSlots` / `incMultiViewSlots` (`setMultiViewSlots`, cleared in `clearIncognitoAll`).
 - `src/components/WatchView.tsx` — TV-parity player view (no web-only Related Channels / Up next sidebar), HLS playback, 4-step controller, fixed-stride (`144px` + `10px` = `154px`) virtualized strip track with cancelable 180ms `easeOutCubic` `requestAnimationFrame` glide toward `(cursorStripIdx - 2) * 154`, and `restoreMultiViewFromZoom()`.
-- `src/components/MultiViewGrid.tsx` — 2-screen side-by-side & 4-screen 2×2 `hls.js` grid tuned with `capLevelToPlayerSize: true` and light per-tile buffers.
+- `src/components/MultiViewGrid.tsx` — Fixed upper `2`-screen & `3`-screen side-by-side 16:9 `hls.js` row (`MultiViewStageRow`) + calm lower details panel (`MultiViewIdleDetailsPanel`) tuned with `capLevelToPlayerSize: true` and light per-tile buffers.
 - `src/components/TvControls.tsx`, `SettingsView.tsx`, `IncognitoView.tsx`, `TvBackupDialogs.tsx`, `TvAppUpdatesCard.tsx`, `LiveTvView.tsx`, `PlaylistsView.tsx`, `SearchView.tsx`, `ChannelCard.tsx`, `ChannelShelf.tsx`.
 
 ---
@@ -249,26 +251,31 @@ Works identically in **Main Profile** and **Profile 2**:
 
 ---
 
-## 8. Multi-View (`1 | 2 | 4`) Technical Spec
+## 8. Multi-View (`1 | 2 | 3`) Technical Spec
 Full parity in **Main** and **Profile 2** across both **Android TV APK** and **Web Preview**:
-- **Entry Point**: Single **`Multi-View`** button in Step 1 menu opening an inline 3-option selector: `1 Screen`, `2 Screens`, `4 Screens`.
-- **Layouts & Menu Clearance**:
-  - **`2 Screens`**: Side-by-side (`Screen 1` left, `Screen 2` right). When 1–4 step menu opens, reserves `190.dp` (TV) / `190px` (Web) bottom clearance so both videos remain visible above the menu.
-  - **`4 Screens`**: 2×2 grid (`1` top-left, `2` top-right, `3` bottom-left, `4` bottom-right). Reserves `178.dp` (TV) / `180px` (Web) bottom clearance when menu opens.
-- **Audio Focus**: Only `focusedSlot` is unmuted (`volume = 1f`); all other active tiles stay muted (`volume = 0f`).
-- **2-Step OK Interaction**:
-  - **`1st OK`** (or `Down`) selects & arms `focusedSlot` for the existing 1–4 step menu (header prefixed `Screen X · `). Changing channels in Steps 2–4 updates **only that slot** while other live streams continue uninterrupted.
-  - **`2nd OK`** on the same already-armed tile enters zoomed **Full Screen** (releasing the other 1 or 3 decoders immediately) and saves `zoomReturnState`.
+- **Entry Point**: Single **`Multi-View`** button in Step 1 menu opening an inline 3-option selector: `1 Screen`, `2 Screens`, `3 Screens` (4-screen mode removed for cleaner ergonomics and lower RAM usage).
+- **Zero-Jump Fixed Split Layout**:
+  - **`2 Screens`**: Fixed upper stage (`54%` height) holding 2 equal 16:9 tiles side-by-side; fixed lower zone (`46%` height).
+  - **`3 Screens`**: Fixed upper stage (`46%` height) holding 3 equal 16:9 tiles side-by-side; fixed lower zone (`54%` height).
+  - At **`Step 0`**: lower zone shows `MultiViewIdleDetailsPanel` (focused screen logo, name, category, live EPG show & progress bar, active screen roster, and remote hints).
+  - At **`Steps 1–4`**: the 4-step menu replaces the lower zone **in place** — video height never changes, eliminating layout jump and `SurfaceView` resize flicker.
+- **Minimal On-Video Overlays**: Only top-left corner screen index (`1`–`3`), compact corner buffering spinner (no arrow), and top-right `Audio` badge on the focused screen (plus isolated error/Retry overlay on stream failure).
+- **Audio Focus**: Only `focusedSlot` is unmuted (`volume = 1f`); other active tiles stay muted (`volume = 0f`).
+- **Unified Single-Row Remote Contract** (identical on every screen; no `armedSlot`):
+  - **`Left / Right`**: Moves `focusedSlot` across `0 .. (multiViewMode - 1)` and switches live audio immediately.
+  - **`Down`**: Always opens Step 1 menu in the fixed lower zone targeting `focusedSlot`. Picking a channel in Steps 2–4 updates **only that slot** while other live streams continue uninterrupted.
+  - **`Up` (Step 1)**: Closes menu back to Step 0 idle details panel.
+  - **`OK` / `Enter` (Step 0)**: Expands `focusedSlot` straight to zoomed **Full Screen** (releasing the other 1 or 2 decoders immediately) and saves `zoomReturnState`.
 - **Return From Full Screen (`restoreMultiViewFromZoom()`)**:
-  - Pressing `Back` / `Escape` (or exit-zoom action) replaces the zoomed slot with the currently playing channel (`a, b, c, d` → zoom `a` → zap to `f` → Back → **`f, b, c, d`**).
+  - Pressing `Back` / `Escape` replaces the zoomed slot with the currently playing channel (`a, b, c` → zoom `a` → zap to `f` → Back → **`f, b, c`**).
   - If `f` is already assigned to another visible slot, **swaps those two slots** to prevent duplicates, then persists the updated slot array immediately.
 - **Low-RAM Multi-Player Tuning**:
   - **Android (`MultiViewPlayer.kt`)**: Shared `DefaultHttpDataSource.Factory`, `DefaultRenderersFactory.setEnableDecoderFallback(true)`, `DefaultTrackSelector.setMaxVideoSize(...)`:
     - `2 Screens`: `1280×720`, `min/max/play/rebuffer = 3_000 / 8_000 / 1_000 / 2_500 ms`, `targetBufferBytes = 6 MB` per tile.
-    - `4 Screens`: `854×480`, `min/max/play/rebuffer = 2_500 / 6_000 / 1_000 / 2_500 ms`, `targetBufferBytes = 3 MB` per tile.
-    - `setPreferredAudioLanguages("bn", "en", "hi")`, `LocalLifecycleOwner` observer pauses on `ON_STOP` / resumes on `ON_START`, `DisposableEffect` releases decoders on mode change/zoom/exit. Isolated per-tile error overlay with **Retry** + corner buffering spinner (no arrow).
-  - **Web (`MultiViewGrid.tsx`)**: `hls.js` with `capLevelToPlayerSize: true`, `backBufferLength: 4`, `maxBufferLength: 10` (2x) / `8` (4x), `maxMaxBufferLength: 16` (2x) / `12` (4x).
-- **Separate Persistent Slot Memory**:
+    - `3 Screens`: `960×540` (qHD), `min/max/play/rebuffer = 2_500 / 6_500 / 1_000 / 2_500 ms`, `targetBufferBytes = 4 MB` per tile.
+    - `setPreferredAudioLanguages("bn", "en", "hi")`, `LocalLifecycleOwner` observer pauses on `ON_STOP` / resumes on `ON_START`, `DisposableEffect` releases decoders on mode change/zoom/exit.
+  - **Web (`MultiViewGrid.tsx`)**: `hls.js` with `capLevelToPlayerSize: true`, `backBufferLength: 4`, `maxBufferLength: 10` (2x) / `8` (3x), `maxMaxBufferLength: 16` (2x) / `12` (3x).
+- **Separate Persistent Slot Memory (capped to 3 IDs)**:
   - Android: `std_multiview_slots_json` / `inc_multiview_slots_json` (cleared in `clearIncognitoAll` & `deleteProfile2All`).
   - Web: `iptv_multiview_slots_v1` / `iptv_inc_multiview_slots_v1` (cleared in `clearIncognitoAll`).
 

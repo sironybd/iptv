@@ -21,7 +21,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { MultiViewGrid, type MultiViewMode } from './MultiViewGrid';
+import { MultiViewIdleDetailsPanel, MultiViewStageRow, type MultiViewMode } from './MultiViewGrid';
 import {
   MAX_RECENT_DISPLAY,
   type BrandGroup,
@@ -171,9 +171,8 @@ export function WatchView({
   const [multiViewPanelOpen, setMultiViewPanelOpen] = useState(false);
   const [multiViewSlots, setMultiViewSlots] = useState<IptvChannel[]>([]);
   const [focusedSlot, setFocusedSlot] = useState(0);
-  const [armedSlot, setArmedSlot] = useState<number | null>(null);
   const [zoomReturn, setZoomReturn] = useState<{
-    mode: 2 | 4;
+    mode: 2 | 3;
     slots: IptvChannel[];
     activeSlot: number;
   } | null>(null);
@@ -348,10 +347,10 @@ export function WatchView({
   const enterMultiViewMode = (nextMode: MultiViewMode) => {
     setMultiViewPanelOpen(false);
     setSyncPanelOpen(false);
-    if (nextMode === 1) {
+    const clamped: MultiViewMode = nextMode === 2 || nextMode === 3 ? nextMode : 1;
+    if (clamped === 1) {
       const activeCh = multiViewMode > 1 ? multiViewSlots[focusedSlot] ?? channel : channel;
       setMultiViewMode(1);
-      setArmedSlot(null);
       setZoomReturn(null);
       if (activeCh.id !== channel.id) {
         onSelectChannel(activeCh);
@@ -361,7 +360,7 @@ export function WatchView({
       return;
     }
     const baseChannel = multiViewMode > 1 ? multiViewSlots[focusedSlot] ?? channel : channel;
-    const filled = buildAutoFilledSlots(baseChannel, 4);
+    const filled = buildAutoFilledSlots(baseChannel, 3);
     cancelPendingSwitch();
     teardownSlot(0);
     teardownSlot(1);
@@ -369,47 +368,47 @@ export function WatchView({
     setErrorMsg(null);
     setMultiViewSlots(filled);
     setFocusedSlot(0);
-    setArmedSlot(0);
     setZoomReturn(null);
-    setMultiViewMode(nextMode);
+    setMultiViewMode(clamped);
     setDownStep(0);
     onSaveMultiViewSlots?.(filled.map((c) => c.id));
   };
 
-  const handleActivateMultiTile = (slotIdx: number) => {
-    setFocusedSlot(slotIdx);
-    if (armedSlot === slotIdx) {
-      // 2nd OK on the same selected screen expands straight to Full Screen
-      const target = multiViewSlots[slotIdx] ?? channel;
-      if (multiViewMode === 2 || multiViewMode === 4) {
-        setZoomReturn({
-          mode: multiViewMode,
-          slots: multiViewSlots,
-          activeSlot: slotIdx,
-        });
-      }
-      setMultiViewMode(1);
-      setArmedSlot(null);
-      setDownStep(0);
-      if (target.id !== channel.id) {
-        onSelectChannel(target);
-      } else {
-        setReloadNonce((n) => n + 1);
-      }
+  const zoomIntoMultiTile = (slotIdx: number) => {
+    const safeIdx = Math.max(0, Math.min(slotIdx, multiViewMode - 1));
+    setFocusedSlot(safeIdx);
+    const target = multiViewSlots[safeIdx] ?? channel;
+    if (multiViewMode === 2 || multiViewMode === 3) {
+      setZoomReturn({
+        mode: multiViewMode,
+        slots: multiViewSlots.slice(0, 3),
+        activeSlot: safeIdx,
+      });
+    }
+    setMultiViewMode(1);
+    setDownStep(0);
+    if (target.id !== channel.id) {
+      onSelectChannel(target);
     } else {
-      // 1st OK selects this screen for the 1-4 step menu & switches audio immediately
-      setArmedSlot(slotIdx);
-      setDownStep(1);
-      bumpControlsTimer(false);
+      setReloadNonce((n) => n + 1);
+    }
+  };
+
+  const handleSelectOrZoomMultiTile = (slotIdx: number) => {
+    if (focusedSlot === slotIdx) {
+      zoomIntoMultiTile(slotIdx);
+    } else {
+      setFocusedSlot(slotIdx);
     }
   };
 
   const restoreMultiViewFromZoom = () => {
     if (!zoomReturn) return;
-    const nextSlots = zoomReturn.slots.slice();
-    const targetIdx = Math.max(0, Math.min(zoomReturn.activeSlot, zoomReturn.mode - 1));
+    const restoredMode: 2 | 3 = zoomReturn.mode === 3 ? 3 : 2;
+    const nextSlots = zoomReturn.slots.slice(0, 3);
+    const targetIdx = Math.max(0, Math.min(zoomReturn.activeSlot, restoredMode - 1));
     const existingIdx = nextSlots.findIndex(
-      (c, i) => i !== targetIdx && i < zoomReturn.mode && c.id === channel.id
+      (c, i) => i !== targetIdx && i < restoredMode && c.id === channel.id
     );
     if (existingIdx >= 0) {
       const displaced = nextSlots[targetIdx];
@@ -423,8 +422,7 @@ export function WatchView({
     teardownSlot(1);
     setMultiViewSlots(nextSlots);
     setFocusedSlot(targetIdx);
-    setArmedSlot(targetIdx);
-    setMultiViewMode(zoomReturn.mode);
+    setMultiViewMode(restoredMode);
     setZoomReturn(null);
     setDownStep(0);
     onSaveMultiViewSlots?.(nextSlots.map((c) => c.id));
@@ -1155,12 +1153,11 @@ export function WatchView({
     if (multiViewMode > 1) {
       const slotIdx = Math.max(0, Math.min(focusedSlot, multiViewMode - 1));
       setMultiViewSlots((prev) => {
-        const next = prev.length > 0 ? prev.slice() : buildAutoFilledSlots(channel, 4);
+        const next = prev.length >= 3 ? prev.slice(0, 3) : buildAutoFilledSlots(channel, 3);
         next[slotIdx] = target;
         onSaveMultiViewSlots?.(next.map((c) => c.id));
         return next;
       });
-      setArmedSlot(slotIdx);
       if (sourceMode === 'category' && sourceCategory) setStripCategory(sourceCategory);
       if (step > 0) bumpControlsTimer(false);
       return;
@@ -1426,9 +1423,7 @@ export function WatchView({
         toggleFullscreen();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (multiViewMode === 4 && downStep === 0 && focusedSlot >= 2) {
-          setFocusedSlot((s) => s - 2);
-        } else if (downStep === 0 || downStep === 1) {
+        if (downStep === 0 || downStep === 1) {
           setDownStep(0);
           setPendingSwitch((prev) => (prev ? { ...prev, step: 0 } : prev));
         } else {
@@ -1457,10 +1452,7 @@ export function WatchView({
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         setZapToastVisible(false);
-        if (multiViewMode === 4 && downStep === 0 && focusedSlot < 2) {
-          setFocusedSlot((s) => s + 2);
-        } else if (downStep === 0) {
-          if (multiViewMode > 1) setArmedSlot(focusedSlot);
+        if (downStep === 0) {
           setDownStep(1);
           setPendingSwitch((prev) => (prev ? { ...prev, step: 1 } : prev));
           bumpControlsTimer(false);
@@ -1494,7 +1486,7 @@ export function WatchView({
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (multiViewMode > 1 && downStep === 0) {
-          setFocusedSlot((s) => (s % 2 === 1 ? s - 1 : s));
+          setFocusedSlot((s) => Math.max(0, s - 1));
         } else if (downStep === 0) zapAll(-1, 0);
         else if (downStep >= 2) {
           bumpControlsTimer(false);
@@ -1503,7 +1495,7 @@ export function WatchView({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (multiViewMode > 1 && downStep === 0) {
-          setFocusedSlot((s) => (s % 2 === 0 && s + 1 < multiViewMode ? s + 1 : s));
+          setFocusedSlot((s) => Math.min(multiViewMode - 1, s + 1));
         } else if (downStep === 0) zapAll(1, 0);
         else if (downStep >= 2) {
           bumpControlsTimer(false);
@@ -1511,7 +1503,7 @@ export function WatchView({
         }
       } else if (e.key === 'Enter' && multiViewMode > 1 && downStep === 0) {
         e.preventDefault();
-        handleActivateMultiTile(focusedSlot);
+        zoomIntoMultiTile(focusedSlot);
       } else if (e.key === 'Enter' && downStep >= 2 && isConfirmStripNav) {
         e.preventDefault();
         const target = activeStripChannels[cursorStripIdx];
@@ -1575,7 +1567,6 @@ export function WatchView({
     step4Mode,
     stripCategory,
     syncPanelOpen,
-    armedSlot,
     zoomReturn,
   ]);
 
@@ -1651,18 +1642,36 @@ export function WatchView({
             }}
             className="group relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10"
           >
-            {multiViewMode > 1 && (multiViewMode === 2 || multiViewMode === 4) && (
-              <div className="absolute inset-0 z-10">
-                <MultiViewGrid
-                  mode={multiViewMode}
-                  slots={multiViewSlots}
-                  focusedSlot={focusedSlot}
-                  armedSlot={armedSlot}
-                  menuOpen={downStep > 0}
-                  incognito={incognito}
-                  volume={muted ? 0 : volume}
-                  onActivateTile={handleActivateMultiTile}
-                />
+            {multiViewMode > 1 && (multiViewMode === 2 || multiViewMode === 3) && (
+              <div className="absolute inset-0 z-10 flex flex-col">
+                <div className={multiViewMode === 2 ? 'h-[54%] w-full shrink-0' : 'h-[46%] w-full shrink-0'}>
+                  <MultiViewStageRow
+                    mode={multiViewMode}
+                    slots={multiViewSlots}
+                    focusedSlot={focusedSlot}
+                    incognito={incognito}
+                    volume={muted ? 0 : volume}
+                    onSelectOrZoom={handleSelectOrZoomMultiTile}
+                  />
+                </div>
+                <div className="min-h-0 w-full flex-1">
+                  {downStep === 0 && (
+                    <MultiViewIdleDetailsPanel
+                      mode={multiViewMode}
+                      slots={multiViewSlots}
+                      focusedSlot={focusedSlot}
+                      effectiveCategory={getDisplayCategory(
+                        multiViewSlots[focusedSlot] ?? channel,
+                        categoryMap,
+                        brandByChannelId
+                      )}
+                      epgMap={epgMap}
+                      nowTick={nowTick}
+                      incognito={incognito}
+                      onFocusSlot={setFocusedSlot}
+                    />
+                  )}
+                </div>
               </div>
             )}
 
@@ -2011,11 +2020,13 @@ export function WatchView({
 
             {/* 4-Step Bottom Overlay: 1=Menu | 2=Recent | 3=Category | 4=All Channels */}
             <div
-              className={`absolute inset-x-0 bottom-0 z-20 flex max-h-[65%] flex-col justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent px-4 pb-3 pt-10 backdrop-blur-[2px] transition-all duration-200 ease-out ${
-                downStep > 0
-                  ? 'translate-y-0 opacity-100'
-                  : 'pointer-events-none translate-y-2 opacity-0'
-              }`}
+              className={`absolute inset-x-0 bottom-0 z-20 flex flex-col px-4 pb-3 transition-opacity duration-150 ease-out ${
+                multiViewMode > 1
+                  ? `${multiViewMode === 2 ? 'h-[46%]' : 'h-[54%]'} justify-start overflow-y-auto pt-3 ${
+                      incognito ? 'bg-[#0b0b12]' : 'bg-[#0e0e12]'
+                    }`
+                  : 'max-h-[65%] justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent pt-10 backdrop-blur-[2px]'
+              } ${downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
             >
               {/* Step 1: Compact Menu Bar */}
               {downStep === 1 && (
@@ -2028,7 +2039,7 @@ export function WatchView({
                             Multi-View Layout
                           </p>
                           <p className="text-[11px] text-white/70">
-                            Use arrows on the screens · 1st OK selects for menu · 2nd OK zooms full screen
+                            Left / Right switches screen &amp; audio · Down opens menu · OK zooms full screen
                           </p>
                         </div>
                         <button
@@ -2044,7 +2055,7 @@ export function WatchView({
                         {([
                           { mode: 1 as MultiViewMode, label: '1 Screen' },
                           { mode: 2 as MultiViewMode, label: '2 Screens' },
-                          { mode: 4 as MultiViewMode, label: '4 Screens' },
+                          { mode: 3 as MultiViewMode, label: '3 Screens' },
                         ]).map((opt) => (
                           <button
                             key={opt.mode}
@@ -2245,7 +2256,7 @@ export function WatchView({
                           bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
                         }}
                         aria-label="Multi-View layout"
-                        title="Switch between 1, 2, or 4 screens"
+                        title="Switch between 1, 2, or 3 screens"
                         className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:bg-[#f1f1f1] focus-visible:text-[#0f0f0f] focus-visible:outline-none ${
                           multiViewPanelOpen || multiViewMode > 1
                             ? incognito

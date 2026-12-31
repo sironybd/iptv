@@ -661,8 +661,8 @@ export function useIptvStore() {
   useEffect(() => writeJson(STORAGE.incFavoriteSnapshots, incFavoriteSnapshots), [incFavoriteSnapshots]);
   useEffect(() => writeJson(STORAGE.incFavorites, incFavorites), [incFavorites]);
   useEffect(() => writeJson(STORAGE.incRecent, incRecentIds.slice(0, 40)), [incRecentIds]);
-  useEffect(() => writeJson(STORAGE.multiViewSlots, multiViewSlots.slice(0, 4)), [multiViewSlots]);
-  useEffect(() => writeJson(STORAGE.incMultiViewSlots, incMultiViewSlots.slice(0, 4)), [incMultiViewSlots]);
+  useEffect(() => writeJson(STORAGE.multiViewSlots, multiViewSlots.slice(0, 3)), [multiViewSlots]);
+  useEffect(() => writeJson(STORAGE.incMultiViewSlots, incMultiViewSlots.slice(0, 3)), [incMultiViewSlots]);
   useEffect(() => writeJson(STORAGE.incWatchCounts, incWatchCounts), [incWatchCounts]);
   useEffect(() => writeJson(STORAGE.incChannelSyncOffsets, incChannelSyncOffsets), [incChannelSyncOffsets]);
   useEffect(() => writeJson(STORAGE.incHidden, incHiddenIds), [incHiddenIds]);
