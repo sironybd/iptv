@@ -90,7 +90,6 @@ fun SettingsScreen(
     bufferMaxSec: Int = 18,
     autoBufferBoost: Boolean = true,
     serverTimeoutSeconds: Int = 4,
-    autoAudioLeveling: Boolean = true,
     showHomeFavorites: Boolean,
     showHomeFrequent: Boolean,
     showHomeRecent: Boolean,
@@ -144,7 +143,6 @@ fun SettingsScreen(
     onSetBufferMaxSec: (Int) -> Unit = {},
     onSetAutoBufferBoost: (Boolean) -> Unit = {},
     onSelectServerTimeoutSeconds: (Int) -> Unit = {},
-    onSetAutoAudioLeveling: (Boolean) -> Unit = {},
     onToggleHomeFavorites: () -> Unit,
     onToggleHomeFrequent: () -> Unit,
     onToggleHomeRecent: () -> Unit,
@@ -1295,51 +1293,6 @@ fun SettingsScreen(
                             onClick = { onSelectPlaybackResolutionMode(mode) }
                         )
                     }
-                }
-            }
-
-            SettingCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Auto Audio Leveling",
-                        color = CinemaText,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (autoAudioLeveling) "On (Balanced)" else "Off",
-                        color = if (autoAudioLeveling) Color(0xFF4ADE80) else CinemaMuted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text(
-                    text = "Balances loudness differences between channels automatically so quiet dialogue stays clear without sudden volume spikes.",
-                    color = CinemaMuted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TvActionButton(
-                        label = "On (Balanced TV Leveling)",
-                        primary = autoAudioLeveling,
-                        compact = true,
-                        onClick = { onSetAutoAudioLeveling(true) }
-                    )
-                    TvActionButton(
-                        label = "Off",
-                        primary = !autoAudioLeveling,
-                        compact = true,
-                        onClick = { onSetAutoAudioLeveling(false) }
-                    )
                 }
             }
 

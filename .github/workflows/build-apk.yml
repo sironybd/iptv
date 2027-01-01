@@ -87,15 +87,18 @@ jobs:
             exit 1
           fi
           set +e
-          gradle assembleRelease -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log
+          gradle assembleRelease -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --no-daemon --max-workers=2 --stacktrace 2>&1 | tee /tmp/gradle-build.log
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "### Gradle Build Failure Summary" >> "$GITHUB_STEP_SUMMARY"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |FAILURE:|What went wrong:|> .*|Caused by:" /tmp/gradle-build.log | head -n 40 >> "$GITHUB_STEP_SUMMARY" || tail -n 40 /tmp/gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+            grep -A 5 -E "^e: |FAILURE:|What went wrong:|Caused by:" /tmp/gradle-build.log | head -n 120 >> "$GITHUB_STEP_SUMMARY" || tail -n 80 /tmp/gradle-build.log >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |FAILURE:|Caused by:" /tmp/gradle-build.log | head -n 10 | while IFS= read -r line; do
+            echo "===== FULL KOTLIN/GRADLE ERRORS ====="
+            grep -A 5 -E "^e: |FAILURE:|What went wrong:|Caused by:" /tmp/gradle-build.log | head -n 120 || tail -n 80 /tmp/gradle-build.log
+            echo "====================================="
+            grep -E "^e: |FAILURE:|Caused by:" /tmp/gradle-build.log | grep -v "Unable to strip" | head -n 15 | while IFS= read -r line; do
               echo "::error::${line}"
             done
             exit "$EXIT_CODE"
