@@ -762,6 +762,13 @@ export default function App() {
           dualViewSplitPct={store.dualViewSplitPct}
           showRemoteHints={store.showRemoteHints}
           remoteHintsOpacity={store.remoteHintsOpacity}
+          playbackResolutionMode={store.playbackResolutionMode}
+          onSelectPlaybackResolutionMode={store.setPlaybackResolutionMode}
+          bufferStartMs={store.bufferStartMs}
+          bufferMaxSec={store.bufferMaxSec}
+          autoBufferBoost={store.autoBufferBoost}
+          serverTimeoutSeconds={store.serverTimeoutSeconds}
+          autoAudioLeveling={store.autoAudioLeveling}
           errorSkipSeconds={store.errorSkipSeconds}
           showSkipNowButton={store.showSkipNowButton}
           showStayHereButton={store.showStayHereButton}

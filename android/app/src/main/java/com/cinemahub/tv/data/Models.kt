@@ -34,6 +34,16 @@ data class IptvPlaylist(
     val isDefault: Boolean = false
 )
 
+data class ChannelServer(
+    val streamUrl: String,
+    val playlistId: String,
+    val playlistName: String,
+    val httpReferrer: String? = null,
+    val userAgent: String? = null,
+    val status: ChannelStatus = ChannelStatus.WORKING,
+    val latencyMs: Long? = null
+)
+
 data class IptvChannel(
     val id: String,
     val playlistId: String,
@@ -52,8 +62,24 @@ data class IptvChannel(
     val status: ChannelStatus = ChannelStatus.UNTESTED,
     val latencyMs: Long? = null,
     val statusReason: String? = null,
-    val lastCheckedAt: Long = 0L
-)
+    val lastCheckedAt: Long = 0L,
+    val servers: List<ChannelServer> = emptyList()
+) {
+    fun resolvedServers(): List<ChannelServer> {
+        if (servers.isNotEmpty()) return servers
+        return listOf(
+            ChannelServer(
+                streamUrl = streamUrl,
+                playlistId = playlistId,
+                playlistName = playlistName,
+                httpReferrer = httpReferrer,
+                userAgent = userAgent,
+                status = status,
+                latencyMs = latencyMs
+            )
+        )
+    }
+}
 
 data class EpgProgram(
     val title: String,

@@ -37,10 +37,18 @@ import {
   getChannelColor,
   getChannelEpgSnapshot,
   getChannelInitials,
+  getChannelServers,
   getChannelUpcomingEpg,
   getDisplayCategory,
 } from '../data/defaultPlaylists';
-import type { EpgMap, IptvChannel, PlayerStep2Mode, PlayerStepMode, PlayerStripNavMode } from '../types/iptv';
+import type {
+  EpgMap,
+  IptvChannel,
+  PlaybackResolutionMode,
+  PlayerStep2Mode,
+  PlayerStepMode,
+  PlayerStripNavMode,
+} from '../types/iptv';
 
 function stepModeTitle(mode: PlayerStepMode | 'menu'): string {
   switch (mode) {
@@ -61,6 +69,74 @@ function stepModeTitle(mode: PlayerStepMode | 'menu'): string {
   }
 }
 
+function formatResChipLabel(mode: PlaybackResolutionMode): string {
+  switch (mode) {
+    case '480':
+      return '480p';
+    case '720':
+      return '720p';
+    case '1080':
+      return '1080p';
+    default:
+      return 'Auto';
+  }
+}
+
+function applyHlsResolutionCap(hls: Hls | null, cap: '480' | '720' | '1080') {
+  if (!hls || !hls.levels || hls.levels.length === 0) return;
+  const maxHeight = cap === '480' ? 480 : cap === '720' ? 720 : 1080;
+
+  // Check whether levels are ordered non-decreasingly by height (autoLevelCapping assumes ascending indices)
+  let prevH = -1;
+  let isAscending = true;
+  let bestAllowedIdx = -1;
+  let bestAllowedHeight = -1;
+  let lowestIdx = 0;
+  let lowestHeight = Number.POSITIVE_INFINITY;
+  let maxStreamHeight = 0;
+
+  hls.levels.forEach((lvl, idx) => {
+    const h = lvl.height ?? 0;
+    if (h > 0) {
+      if (h < prevH) isAscending = false;
+      prevH = h;
+      if (h > maxStreamHeight) maxStreamHeight = h;
+      if (h < lowestHeight) {
+        lowestHeight = h;
+        lowestIdx = idx;
+      }
+      if (h <= maxHeight && h >= bestAllowedHeight) {
+        bestAllowedHeight = h;
+        bestAllowedIdx = idx;
+      }
+    }
+  });
+
+  const targetIdx = bestAllowedIdx >= 0 ? bestAllowedIdx : lowestIdx;
+  if (cap === '1080' && (maxStreamHeight === 0 || maxStreamHeight <= 1080)) {
+    // Allow full ABR when stream peaks at <= 1080p
+    hls.autoLevelCapping = -1;
+    hls.nextLevel = -1;
+    return;
+  }
+
+  if (isAscending) {
+    hls.autoLevelCapping = targetIdx;
+    if (hls.currentLevel >= 0 && (hls.levels[hls.currentLevel]?.height ?? 0) > maxHeight) {
+      hls.nextLevel = targetIdx;
+    } else {
+      hls.nextLevel = -1;
+    }
+  } else {
+    // Descending/unsorted variant order: pin explicit best level <= cap
+    hls.autoLevelCapping = -1;
+    hls.nextLevel = targetIdx;
+    if (hls.currentLevel >= 0 && (hls.levels[hls.currentLevel]?.height ?? 0) > maxHeight) {
+      hls.loadLevel = targetIdx;
+    }
+  }
+}
+
 interface WatchViewProps {
   channel: IptvChannel;
   queue: IptvChannel[];
@@ -76,6 +152,13 @@ interface WatchViewProps {
   dualViewSplitPct?: number;
   showRemoteHints?: boolean;
   remoteHintsOpacity?: number;
+  playbackResolutionMode?: PlaybackResolutionMode;
+  onSelectPlaybackResolutionMode?: (mode: PlaybackResolutionMode) => void;
+  bufferStartMs?: number;
+  bufferMaxSec?: number;
+  autoBufferBoost?: boolean;
+  serverTimeoutSeconds?: number;
+  autoAudioLeveling?: boolean;
   errorSkipSeconds?: number;
   showSkipNowButton?: boolean;
   showStayHereButton?: boolean;
@@ -107,6 +190,13 @@ export function WatchView({
   dualViewSplitPct = 70,
   showRemoteHints = true,
   remoteHintsOpacity = 45,
+  playbackResolutionMode = 'auto',
+  onSelectPlaybackResolutionMode,
+  bufferStartMs = 1200,
+  bufferMaxSec = 18,
+  autoBufferBoost = true,
+  serverTimeoutSeconds = 4,
+  autoAudioLeveling = true,
   errorSkipSeconds = 3,
   showSkipNowButton = true,
   showStayHereButton = true,
@@ -191,7 +281,11 @@ export function WatchView({
   const [stripCategory, setStripCategory] = useState<string>(channel.category || 'General');
   const [zapToastVisible, setZapToastVisible] = useState(false);
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [resPanelOpen, setResPanelOpen] = useState(false);
+  const [serverPanelOpen, setServerPanelOpen] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
+  const [activeServerIdx, setActiveServerIdx] = useState(0);
+  const [autoPromoted1080, setAutoPromoted1080] = useState(false);
   const [multiViewMode, setMultiViewMode] = useState<MultiViewMode>(1);
   const [multiViewSlots, setMultiViewSlots] = useState<IptvChannel[]>([]);
   const [focusedSlot, setFocusedSlot] = useState(0);
@@ -204,15 +298,47 @@ export function WatchView({
   const hideTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncStatusTimerRef = useRef<number | null>(null);
+  const activeTimeoutRef = useRef<number | null>(null);
+  const activeServerIdxRef = useRef(0);
+  const loadedServerIdxRef = useRef<[number, number]>([0, 0]);
+  const lastZapAnchorRef = useRef<{ channelId: string; atMs: number } | null>(null);
+  const failedSweepIdsRef = useRef<Set<string>>(new Set());
+  const preserveSweepOnNextMountRef = useRef(false);
+  const pendingCascadeFailRef = useRef<((msg: string) => void) | null>(null);
+  const activeFailHandlerRef = useRef<((msg: string) => void) | null>(null);
+  const stallTimestampsRef = useRef<number[]>([]);
+  const boostedBufferRef = useRef(false);
+  const autoCooldownUntilRef = useRef(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const audioGraphMapRef = useRef<Map<HTMLVideoElement, { source: MediaElementAudioSourceNode; delay: DelayNode }>>(
-    new Map()
-  );
+  const audioGraphMapRef = useRef<
+    Map<
+      HTMLVideoElement,
+      {
+        source: MediaElementAudioSourceNode;
+        compressor: DynamicsCompressorNode;
+        makeup: GainNode;
+        delay: DelayNode;
+      }
+    >
+  >(new Map());
   const videoDelayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoDelayFramesRef = useRef<Array<{ canvas: HTMLCanvasElement; ts: number }>>([]);
+  const [hasDelayedVideoFrame, setHasDelayedVideoFrame] = useState(false);
   const overlayTimeoutMs = Math.max(1000, controlsTimeoutSeconds * 1000);
   const overlayTimeoutMsRef = useRef<number>(overlayTimeoutMs);
   overlayTimeoutMsRef.current = overlayTimeoutMs;
+
+  const effectiveResCap: '480' | '720' | '1080' =
+    playbackResolutionMode === 'auto'
+      ? autoPromoted1080
+        ? '1080'
+        : '720'
+      : playbackResolutionMode;
+  const effectiveResCapRef = useRef<'480' | '720' | '1080'>(effectiveResCap);
+  effectiveResCapRef.current = effectiveResCap;
+  const serverTimeoutMs = Math.max(1, Math.min(10, Math.round(serverTimeoutSeconds))) * 1000;
+  const serverTimeoutMsRef = useRef<number>(serverTimeoutMs);
+  serverTimeoutMsRef.current = serverTimeoutMs;
 
   const currentSyncMs = Math.max(-2000, Math.min(2000, Math.round(syncOffsets[channel.id] ?? 0)));
 
@@ -222,12 +348,43 @@ export function WatchView({
     syncStatusTimerRef.current = window.setTimeout(() => setSyncStatusMsg(null), 2600);
   };
 
-  const applyAudioDelayToVideo = (video: HTMLVideoElement | null, delayMs: number) => {
+  const rememberZapAnchor = (channelId: string) => {
+    lastZapAnchorRef.current = { channelId, atMs: Date.now() };
+  };
+
+  const resolveZapAnchorId = () => {
+    if (pendingSwitch?.channel) return pendingSwitch.channel.id;
+    const saved = lastZapAnchorRef.current;
+    if (saved && Date.now() - saved.atMs <= 10000) {
+      return saved.channelId;
+    }
+    return channel.id;
+  };
+
+  const applyAudioProcessingToVideo = (
+    slot: 0 | 1,
+    video: HTMLVideoElement | null,
+    delayMs: number,
+    levelingEnabled: boolean
+  ) => {
     if (!video) return;
     const clampedSec = Math.max(0, Math.min(2, delayMs / 1000));
     const existing = audioGraphMapRef.current.get(video);
-    // Only create Web Audio graph lazily when delaying audio (>0ms), keeping 0ms channels untouched
-    if (!existing && clampedSec <= 0) return;
+    if (!existing && clampedSec <= 0 && !levelingEnabled) return;
+
+    // Never attach MediaElementAudioSourceNode onto cross-origin native streams (non-MSE),
+    // because Chromium/Edge outputs zeroes (silences audio) when CORS headers are absent.
+    const curSrc = video.currentSrc || video.getAttribute('src') || '';
+    const isSameOriginOrBlob =
+      curSrc.startsWith('blob:') ||
+      (typeof window !== 'undefined' && curSrc.startsWith(window.location.origin));
+    const isMseBacked = getSlotHls(slot) !== null;
+    if (!existing && !isMseBacked && !isSameOriginOrBlob) {
+      if (clampedSec > 0) {
+        showSyncToast('Live audio delay needs an HLS stream in browser; works natively on Android TV APK.');
+      }
+      return;
+    }
 
     try {
       const AudioCtor =
@@ -244,15 +401,24 @@ export function WatchView({
       let graph = existing;
       if (!graph) {
         const source = ctx.createMediaElementSource(video);
+        const compressor = ctx.createDynamicsCompressor();
+        const makeup = ctx.createGain();
         const delay = ctx.createDelay(2.5);
-        delay.delayTime.value = clampedSec;
-        source.connect(delay);
+        source.connect(compressor);
+        compressor.connect(makeup);
+        makeup.connect(delay);
         delay.connect(ctx.destination);
-        graph = { source, delay };
+        graph = { source, compressor, makeup, delay };
         audioGraphMapRef.current.set(video, graph);
-      } else {
-        graph.delay.delayTime.setTargetAtTime(clampedSec, ctx.currentTime, 0.02);
       }
+      const now = ctx.currentTime;
+      graph.compressor.threshold.setTargetAtTime(levelingEnabled ? -20 : 0, now, 0.04);
+      graph.compressor.knee.setTargetAtTime(levelingEnabled ? 12 : 0, now, 0.04);
+      graph.compressor.ratio.setTargetAtTime(levelingEnabled ? 3.5 : 1, now, 0.04);
+      graph.compressor.attack.setTargetAtTime(0.008, now, 0.04);
+      graph.compressor.release.setTargetAtTime(0.16, now, 0.04);
+      graph.makeup.gain.setTargetAtTime(levelingEnabled ? 1.35 : 1.0, now, 0.04);
+      graph.delay.delayTime.setTargetAtTime(clampedSec, now, 0.02);
     } catch {
       if (clampedSec > 0) {
         showSyncToast('Audio delay blocked by browser CORS policy on this stream.');
@@ -261,16 +427,19 @@ export function WatchView({
   };
 
   useEffect(() => {
-    const activeVideo = getSlotVideo(activeSlotRef.current);
-    const standbyVideo = getSlotVideo(activeSlotRef.current === 0 ? 1 : 0);
-    applyAudioDelayToVideo(activeVideo, currentSyncMs > 0 ? currentSyncMs : 0);
-    applyAudioDelayToVideo(standbyVideo, 0);
+    const curSlot = activeSlotRef.current;
+    const otherSlot: 0 | 1 = curSlot === 0 ? 1 : 0;
+    const activeVideo = getSlotVideo(curSlot);
+    const standbyVideo = getSlotVideo(otherSlot);
+    applyAudioProcessingToVideo(curSlot, activeVideo, currentSyncMs > 0 ? currentSyncMs : 0, autoAudioLeveling);
+    applyAudioProcessingToVideo(otherSlot, standbyVideo, 0, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSyncMs, activeSlot, channel.id]);
+  }, [currentSyncMs, activeSlot, channel.id, autoAudioLeveling, buffering, playing]);
 
   // Clear buffered video delay frames when switching channels or disabling negative delay
   useEffect(() => {
     videoDelayFramesRef.current = [];
+    setHasDelayedVideoFrame(false);
     if (currentSyncMs >= 0) {
       const overlay = videoDelayCanvasRef.current;
       if (overlay) {
@@ -283,9 +452,10 @@ export function WatchView({
     const targetDelayMs = Math.min(2000, Math.abs(currentSyncMs));
     let rafId = 0;
     let lastCaptureTs = 0;
-    let failedDraw = false;
+    let aborted = false;
 
     const tick = (now: number) => {
+      if (aborted) return;
       const video = getSlotVideo(activeSlotRef.current);
       const overlay = videoDelayCanvasRef.current;
       if (video && overlay && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
@@ -310,10 +480,13 @@ export function WatchView({
               videoDelayFramesRef.current.push({ canvas: snap, ts: now });
             }
           } catch {
-            if (!failedDraw) {
-              failedDraw = true;
-              showSyncToast('Video delay unavailable for this protected stream.');
-            }
+            aborted = true;
+            videoDelayFramesRef.current = [];
+            setHasDelayedVideoFrame(false);
+            const clearCtx = overlay.getContext('2d');
+            clearCtx?.clearRect(0, 0, overlay.width, overlay.height);
+            showSyncToast('Video delay unavailable for this protected stream.');
+            return;
           }
         }
 
@@ -333,6 +506,7 @@ export function WatchView({
         if (outCtx && chosen) {
           outCtx.clearRect(0, 0, overlay.width, overlay.height);
           outCtx.drawImage(chosen.canvas, 0, 0, overlay.width, overlay.height);
+          setHasDelayedVideoFrame(true);
         }
       }
       rafId = window.requestAnimationFrame(tick);
@@ -340,17 +514,60 @@ export function WatchView({
 
     rafId = window.requestAnimationFrame(tick);
     return () => {
+      aborted = true;
       window.cancelAnimationFrame(rafId);
       videoDelayFramesRef.current = [];
+      setHasDelayedVideoFrame(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSyncMs, activeSlot, channel.id]);
 
   useEffect(() => {
-    if (downStep === 0) {
+    if (downStep !== 1) {
       setSyncPanelOpen(false);
+      setResPanelOpen(false);
+      setServerPanelOpen(false);
     }
   }, [downStep]);
+
+  // Apply Track/Level capping live when user picks Auto / 480p / 720p / 1080p
+  useEffect(() => {
+    if (multiViewMode !== 1) return;
+    applyHlsResolutionCap(getSlotHls(activeSlotRef.current), effectiveResCap);
+  }, [effectiveResCap, activeSlot, multiViewMode]);
+
+  // Smart Auto: start <=720p and step up to 1080p after 7s of healthy steady playback
+  useEffect(() => {
+    if (playbackResolutionMode !== 'auto') {
+      setAutoPromoted1080(false);
+      return;
+    }
+    if (multiViewMode !== 1 || autoPromoted1080 || buffering || !playing || errorMsg) {
+      return;
+    }
+    const startedAt = Date.now();
+    const minWaitCheck = window.setInterval(() => {
+      if (Date.now() - startedAt < 7000) return;
+      const video = getActiveVideo();
+      if (!video || video.paused || Date.now() < autoCooldownUntilRef.current) return;
+      let bufferedAhead = 0;
+      try {
+        if (video.buffered && video.buffered.length > 0) {
+          bufferedAhead = video.buffered.end(video.buffered.length - 1) - video.currentTime;
+        }
+      } catch {
+        // Ignore buffered read failures
+      }
+      const requiredAheadSec = Math.min(4.5, Math.max(2.5, bufferMaxSec / 4));
+      if (bufferedAhead >= requiredAheadSec) {
+        setAutoPromoted1080(true);
+        applyHlsResolutionCap(getSlotHls(activeSlotRef.current), '1080');
+        window.clearInterval(minWaitCheck);
+      }
+    }, 1000);
+    return () => window.clearInterval(minWaitCheck);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel.id, playbackResolutionMode, autoPromoted1080, buffering, playing, errorMsg, multiViewMode]);
 
   const buildAutoFilledSlots = (primary: IptvChannel, needed: number): IptvChannel[] => {
     const result: IptvChannel[] = [primary];
@@ -450,6 +667,8 @@ export function WatchView({
 
   const enterMultiViewMode = (nextMode: MultiViewMode) => {
     setSyncPanelOpen(false);
+    setResPanelOpen(false);
+    setServerPanelOpen(false);
     const clamped: MultiViewMode = nextMode === 2 ? 2 : 1;
     if (clamped === 1) {
       const safeIdx = focusedSlot === 1 ? 1 : 0;
@@ -482,6 +701,8 @@ export function WatchView({
 
   const zoomIntoMultiTile = (slotIdx: number) => {
     setSyncPanelOpen(false);
+    setResPanelOpen(false);
+    setServerPanelOpen(false);
     const safeIdx = Math.max(0, Math.min(slotIdx, 1));
     setFocusedSlot(safeIdx);
     const target = multiViewSlots[safeIdx] ?? channel;
@@ -549,9 +770,15 @@ export function WatchView({
     const clamped = Math.max(-2000, Math.min(2000, Math.round(nextMs)));
     onSetSyncOffset?.(targetCh.id, clamped);
     bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
-    if (clamped === 0) showSyncToast('Reset sync to 0ms for this channel.');
-    else if (clamped > 0) showSyncToast(`Audio delayed +${clamped}ms for this channel.`);
-    else showSyncToast(`Video delayed +${Math.abs(clamped)}ms for this channel.`);
+    if (clamped === 0) {
+      showSyncToast('Reset sync to 0ms for this channel.');
+    } else if (multiViewMode === 2) {
+      showSyncToast(`Saved ${clamped > 0 ? `+${clamped}` : clamped}ms · Switch to 1 screen to apply live sync.`);
+    } else if (clamped > 0) {
+      showSyncToast(`Audio delayed +${clamped}ms for this channel.`);
+    } else {
+      showSyncToast(`Video delayed +${Math.abs(clamped)}ms (${clamped}ms) for this channel.`);
+    }
   };
 
   const handleAutoSync = () => {
@@ -559,7 +786,7 @@ export function WatchView({
     onSetSyncOffset?.(targetCh.id, 0);
     videoDelayFramesRef.current = [];
     if (multiViewMode === 1) {
-      applyAudioDelayToVideo(getActiveVideo(), 0);
+      applyAudioProcessingToVideo(activeSlotRef.current, getActiveVideo(), 0, autoAudioLeveling);
       const hls = getSlotHls(activeSlotRef.current);
       const video = getActiveVideo();
       try {
@@ -578,7 +805,7 @@ export function WatchView({
       }
     }
     bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
-    showSyncToast('Auto-synced live stream. Fine-tune below if still off.');
+    showSyncToast('Auto-synced live stream. Fine-tune in 100ms steps if still off.');
   };
 
   useEffect(() => {
@@ -909,6 +1136,13 @@ export function WatchView({
     loadedChannelIdsRef.current[slot] = '';
   };
 
+  const clearActiveTimeout = () => {
+    if (activeTimeoutRef.current !== null) {
+      window.clearTimeout(activeTimeoutRef.current);
+      activeTimeoutRef.current = null;
+    }
+  };
+
   const clearPreloadTimer = () => {
     if (preloadTimeoutRef.current !== null) {
       window.clearTimeout(preloadTimeoutRef.current);
@@ -919,6 +1153,7 @@ export function WatchView({
   const cancelPendingSwitch = () => {
     preloadTokenRef.current++;
     clearPreloadTimer();
+    pendingCascadeFailRef.current = null;
     const standby: 0 | 1 = activeSlotRef.current === 0 ? 1 : 0;
     teardownSlot(standby);
     setPendingSwitch(null);
@@ -929,6 +1164,7 @@ export function WatchView({
     target: IptvChannel,
     options: {
       mutedMode: boolean;
+      serverIdx?: number;
       onReady?: () => void;
       onError?: (message: string) => void;
     }
@@ -937,16 +1173,28 @@ export function WatchView({
     const video = getSlotVideo(slot);
     if (!video) return;
 
+    const servers = getChannelServers(target);
+    const safeSrvIdx = Math.max(0, Math.min(options.serverIdx ?? 0, Math.max(0, servers.length - 1)));
+    const srv = servers[safeSrvIdx];
+    const src = srv?.streamUrl?.trim() || target.streamUrl;
+
     loadedChannelIdsRef.current[slot] = target.id;
+    loadedServerIdxRef.current[slot] = safeSrvIdx;
     video.muted = options.mutedMode;
     video.volume = volumeRef.current;
 
-    const src = target.streamUrl;
     const isMixedContent =
       typeof window !== 'undefined' &&
       window.location.protocol === 'https:' &&
       src.toLowerCase().startsWith('http://');
     const looksLikeHls = /\.m3u8(\?|$)/i.test(src) || src.includes('/hls/') || src.includes('index.m3u8');
+
+    const baseMaxSec = Math.max(8, Math.min(40, Math.round(bufferMaxSec)));
+    const effMaxSec =
+      boostedBufferRef.current && autoBufferBoost
+        ? Math.min(40, Math.max(baseMaxSec + 10, 28))
+        : baseMaxSec;
+    const effBackSec = Math.min(18, Math.max(6, Math.round(effMaxSec / 2)));
 
     const startNative = () => {
       video.src = src;
@@ -959,9 +1207,9 @@ export function WatchView({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        backBufferLength: 12,
-        maxBufferLength: 18,
-        maxMaxBufferLength: 24,
+        backBufferLength: effBackSec,
+        maxBufferLength: effMaxSec,
+        maxMaxBufferLength: Math.min(45, effMaxSec + 6),
       });
       setSlotHls(slot, hls);
       hls.loadSource(src);
@@ -970,6 +1218,7 @@ export function WatchView({
       bindManagedHlsListeners(
         hls,
         () => {
+          applyHlsResolutionCap(hls, effectiveResCapRef.current);
           if (!options.mutedMode) setBuffering(false);
           video.play().catch(() => {});
         },
@@ -1001,6 +1250,7 @@ export function WatchView({
       if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (syncStatusTimerRef.current !== null) window.clearTimeout(syncStatusTimerRef.current);
+      clearActiveTimeout();
       clearPreloadTimer();
       videoDelayFramesRef.current = [];
       if (pendingAdoptToDualRef.current?.hls) {
@@ -1153,9 +1403,16 @@ export function WatchView({
     fromTape: boolean,
     dir: -1 | 1,
     sourceMode?: 'recent' | 'frequent' | 'favorite' | 'category' | 'all',
-    sourceCategory?: string
+    sourceCategory?: string,
+    serverIdx = 0,
+    channelHopsRemaining = Math.min(12, Math.max(1, orderedByCategory.length - 1)),
+    visitedIds: string[] = []
   ) => {
-    if (target.id === channel.id && !pendingSwitch) return;
+    const servers = getChannelServers(target);
+    const safeServerIdx = Math.max(0, Math.min(serverIdx, Math.max(0, servers.length - 1)));
+    const isSameServerSwap = target.id === channel.id && safeServerIdx !== activeServerIdxRef.current;
+
+    if (target.id === channel.id && !isSameServerSwap && !pendingSwitch) return;
     const resolvedMode: 'recent' | 'frequent' | 'favorite' | 'category' | 'all' =
       sourceMode ??
       (step >= 2 &&
@@ -1172,13 +1429,14 @@ export function WatchView({
     lastSourceRef.current = { mode: resolvedMode, category: resolvedCategory, step };
     setErrorSkipCountdown(null);
     setAutoSkipCancelled(false);
+    rememberZapAnchor(target.id);
 
     // If current channel is healthy and actively playing, keep Channel A on screen
-    // and preload Channel X in the muted standby video slot first.
+    // and preload Target (S1..S5) in the muted standby video slot first.
     const canPreload =
       !errorMsg &&
       (playing || hasPlayedOnceRef.current) &&
-      target.id !== channel.id &&
+      (target.id !== channel.id || isSameServerSwap) &&
       loadedChannelIdsRef.current[activeSlotRef.current] === channel.id;
 
     if (!canPreload) {
@@ -1206,38 +1464,84 @@ export function WatchView({
       countdown: null,
     });
 
-    // Safety timeout so an unresponsive stream falls through to the error overlay
-    preloadTimeoutRef.current = window.setTimeout(() => {
+    const cascadeOnFailure = (msg: string) => {
       if (preloadTokenRef.current !== token) return;
+      clearPreloadTimer();
+      pendingCascadeFailRef.current = null;
       teardownSlot(standby);
-      setPendingSwitch({
-        channel: target,
-        dir,
-        step,
-        fromTape,
-        mode: resolvedMode,
-        category: resolvedCategory,
-        error: 'Timed out loading stream',
-        countdown: errorSkipSeconds > 0 ? errorSkipSeconds : null,
-      });
-    }, 9000);
+      if (safeServerIdx + 1 < servers.length) {
+        const nextSrv = safeServerIdx + 1;
+        if (target.id === channel.id) {
+          showSyncToast(`Trying Server ${nextSrv + 1}/${servers.length}…`);
+        }
+        startSeamlessSwitch(
+          target,
+          step,
+          fromTape,
+          dir,
+          resolvedMode,
+          resolvedCategory,
+          nextSrv,
+          channelHopsRemaining,
+          visitedIds
+        );
+        return;
+      }
+      const nextVisited = visitedIds.includes(target.id) ? visitedIds : [...visitedIds, target.id];
+      if (channelHopsRemaining > 0 && target.id !== channel.id) {
+        let probeCh = target;
+        let probeCat = resolvedCategory;
+        let chosenInfo: { channel: IptvChannel; nextCategory: string; fromTape: boolean } | undefined;
+        const maxWalk = Math.max(1, orderedByCategory.length);
+        for (let w = 0; w < maxWalk; w++) {
+          const info = getNextInMode(probeCh, dir, resolvedMode, probeCat);
+          if (!info || info.channel.id === probeCh.id) break;
+          if (info.channel.id !== channel.id && !nextVisited.includes(info.channel.id)) {
+            chosenInfo = info;
+            break;
+          }
+          probeCh = info.channel;
+          probeCat = info.nextCategory;
+        }
+        if (chosenInfo) {
+          if (resolvedMode === 'category') setStripCategory(chosenInfo.nextCategory);
+          rememberZapAnchor(chosenInfo.channel.id);
+          showSyncToast(`${target.name} unavailable — trying ${chosenInfo.channel.name}`);
+          startSeamlessSwitch(
+            chosenInfo.channel,
+            step,
+            chosenInfo.fromTape,
+            dir,
+            resolvedMode,
+            chosenInfo.nextCategory,
+            0,
+            channelHopsRemaining - 1,
+            nextVisited
+          );
+          return;
+        }
+      }
+      rememberZapAnchor(target.id);
+      setZapToastVisible(false);
+      setPendingSwitch(null);
+      showSyncToast(
+        msg.includes('Timed out')
+          ? `${target.name} unavailable — staying on ${channel.name}`
+          : `${target.name} offline — staying on ${channel.name}`
+      );
+    };
+    pendingCascadeFailRef.current = cascadeOnFailure;
+
+    // Per-server wait timeout configured in Settings
+    preloadTimeoutRef.current = window.setTimeout(() => {
+      cascadeOnFailure(`Timed out loading Server ${safeServerIdx + 1}`);
+    }, serverTimeoutMsRef.current);
 
     attachSourceToSlot(standby, target, {
       mutedMode: true,
+      serverIdx: safeServerIdx,
       onError: (msg) => {
-        if (preloadTokenRef.current !== token) return;
-        clearPreloadTimer();
-        teardownSlot(standby);
-        setPendingSwitch({
-          channel: target,
-          dir,
-          step,
-          fromTape,
-          mode: resolvedMode,
-          category: resolvedCategory,
-          error: msg,
-          countdown: errorSkipSeconds > 0 ? errorSkipSeconds : null,
-        });
+        cascadeOnFailure(msg);
       },
     });
   };
@@ -1248,20 +1552,35 @@ export function WatchView({
     if (pendingSwitch.error) return;
 
     clearPreloadTimer();
+    clearActiveTimeout();
+    pendingCascadeFailRef.current = null;
     const oldSlot = activeSlotRef.current;
     const target = pendingSwitch.channel;
     const keepStep = pendingSwitch.step;
     const fromTape = pendingSwitch.fromTape;
     const nextMode = pendingSwitch.mode;
     const nextCat = pendingSwitch.category;
+    const swappedServerIdx = loadedServerIdxRef.current[slot] ?? 0;
+    const switchedChannel = target.id !== channel.id;
     const newVideo = getSlotVideo(slot);
 
     activeSlotRef.current = slot;
     setActiveSlot(slot);
+    activeServerIdxRef.current = swappedServerIdx;
+    setActiveServerIdx(swappedServerIdx);
+
+    if (switchedChannel) {
+      stallTimestampsRef.current = [];
+      boostedBufferRef.current = false;
+      setAutoPromoted1080(false);
+      failedSweepIdsRef.current.clear();
+      lastZapAnchorRef.current = null;
+    }
 
     if (newVideo) {
       newVideo.muted = mutedRef.current;
       newVideo.volume = volumeRef.current;
+      applyAudioProcessingToVideo(slot, newVideo, (syncOffsets[target.id] ?? 0) > 0 ? (syncOffsets[target.id] ?? 0) : 0, autoAudioLeveling);
       newVideo.play().catch(() => {});
     }
 
@@ -1273,6 +1592,11 @@ export function WatchView({
     setErrorSkipCountdown(null);
     setAutoSkipCancelled(false);
     setPendingSwitch(null);
+
+    if (!switchedChannel) {
+      showSyncToast(`Playing Server ${swappedServerIdx + 1}`);
+      return;
+    }
 
     if (nextMode === 'category') setStripCategory(nextCat);
     lastSourceRef.current = { mode: nextMode, category: nextCat, step: keepStep };
@@ -1302,18 +1626,20 @@ export function WatchView({
       if (step > 0) bumpControlsTimer(false);
       return;
     }
+    failedSweepIdsRef.current.clear();
     startSeamlessSwitch(target, step, fromTape, dir ?? inferDirection(target), sourceMode, sourceCategory);
   };
 
   const zapAll = (delta: number, step: 0 | 1 | 2 | 3 | 4) => {
     if (orderedByCategory.length === 0) return;
     const dir: -1 | 1 = delta < 0 ? -1 : 1;
-    const anchor = pendingSwitch?.channel ?? channel;
-    const baseIdx = orderedByCategory.findIndex((c) => c.id === anchor.id);
+    const anchorId = resolveZapAnchorId();
+    const baseIdx = orderedByCategory.findIndex((c) => c.id === anchorId);
     const cur = baseIdx >= 0 ? baseIdx : activeAllIdx;
     const nextIdx = (cur + delta + orderedByCategory.length) % orderedByCategory.length;
     const target = orderedByCategory[nextIdx];
     if (target) {
+      rememberZapAnchor(target.id);
       switchChannelKeepStep(
         target,
         step,
@@ -1367,7 +1693,8 @@ export function WatchView({
       }
       return;
     }
-    const anchor = pendingSwitch?.channel ?? channel;
+    const anchorId = resolveZapAnchorId();
+    const anchor = channelById.get(anchorId) ?? pendingSwitch?.channel ?? channel;
     if (activeMode === 'recent') {
       const anchorIdx = recentStripChannels.findIndex((c) => c.id === anchor.id);
       const base = anchorIdx >= 0 ? anchorIdx : activeRecentIdx;
@@ -1467,22 +1794,29 @@ export function WatchView({
             if (!data.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
               teardownSlot(slot);
-              setBuffering(false);
-              setErrorMsg(
-                isMixedContent
-                  ? 'This stream uses plain HTTP while the preview is HTTPS. Open it directly in the Android TV app or VLC.'
-                  : 'Your browser blocked this stream (CORS, geo-restriction, or BDIX network). It plays directly on the Android TV APK.'
-              );
+              const msg = isMixedContent
+                ? 'This stream uses plain HTTP while the preview is HTTPS. Open it directly in the Android TV app or VLC.'
+                : 'Your browser blocked this stream (CORS, geo-restriction, or BDIX network). It plays directly on the Android TV APK.';
+              if (activeFailHandlerRef.current) activeFailHandlerRef.current(msg);
+              else {
+                setBuffering(false);
+                setErrorMsg(msg);
+              }
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
               adopted.hls.recoverMediaError();
             } else {
               teardownSlot(slot);
-              setBuffering(false);
-              setErrorMsg('Stream format could not be decoded in this browser. Try opening it in the Android TV app.');
+              const msg = 'Stream format could not be decoded in this browser. Try opening it in the Android TV app.';
+              if (activeFailHandlerRef.current) activeFailHandlerRef.current(msg);
+              else {
+                setBuffering(false);
+                setErrorMsg(msg);
+              }
             }
           }
         );
         adopted.hls.attachMedia(video);
+        applyHlsResolutionCap(adopted.hls, effectiveResCapRef.current);
         hasPlayedOnceRef.current = true;
         setPlaying(true);
         setBuffering(false);
@@ -1509,22 +1843,101 @@ export function WatchView({
     }
 
     cancelPendingSwitch();
+    clearActiveTimeout();
     setErrorMsg(null);
     setErrorSkipCountdown(null);
     setAutoSkipCancelled(false);
     setBuffering(true);
     setPlaying(false);
     hasPlayedOnceRef.current = false;
+    stallTimestampsRef.current = [];
+    boostedBufferRef.current = false;
+    setAutoPromoted1080(false);
+    if (preserveSweepOnNextMountRef.current) {
+      preserveSweepOnNextMountRef.current = false;
+    } else {
+      failedSweepIdsRef.current.clear();
+    }
+    activeServerIdxRef.current = 0;
+    setActiveServerIdx(0);
 
     const slot = activeSlotRef.current;
-    attachSourceToSlot(slot, channel, {
-      mutedMode: mutedRef.current,
-      onError: (msg) => {
+    const servers = getChannelServers(channel);
+
+    const advanceAfterActiveExhausted = (msg: string) => {
+      if (activeSlotRef.current !== slot || loadedChannelIdsRef.current[slot] !== channel.id) return;
+      clearActiveTimeout();
+      failedSweepIdsRef.current.add(channel.id);
+      const maxSweep = Math.min(12, Math.max(0, orderedByCategory.length - 1));
+      const ctx = resolveErrorContext();
+      let chosenNext: { channel: IptvChannel; nextCategory: string; fromTape: boolean } | undefined;
+      if (maxSweep > 0 && failedSweepIdsRef.current.size <= maxSweep) {
+        let probeCh = channel;
+        let probeCat = ctx.category;
+        const maxWalk = Math.max(1, orderedByCategory.length);
+        for (let w = 0; w < maxWalk; w++) {
+          const info = getNextInMode(probeCh, lastDirRef.current, ctx.mode, probeCat);
+          if (!info || info.channel.id === probeCh.id) break;
+          if (!failedSweepIdsRef.current.has(info.channel.id)) {
+            chosenNext = info;
+            break;
+          }
+          probeCh = info.channel;
+          probeCat = info.nextCategory;
+        }
+      }
+      if (chosenNext) {
+        rememberZapAnchor(chosenNext.channel.id);
+        preserveSweepOnNextMountRef.current = true;
+        setErrorMsg(null);
+        setErrorSkipCountdown(null);
+        setAutoSkipCancelled(false);
+        showSyncToast(`${channel.name} unavailable — trying ${chosenNext.channel.name}`);
+        if (ctx.mode === 'category') setStripCategory(chosenNext.nextCategory);
+        lastSourceRef.current = { mode: ctx.mode, category: chosenNext.nextCategory, step: ctx.step };
+        keepStepOnSwitchRef.current = { step: ctx.step, fromTape: chosenNext.fromTape };
+        onSelectChannel(chosenNext.channel);
+        return;
+      }
+      setBuffering(false);
+      setErrorMsg(`No working streams available right now. ${msg}`);
+    };
+
+    const loadActiveServer = (srvIdx: number) => {
+      clearActiveTimeout();
+      activeServerIdxRef.current = srvIdx;
+      setActiveServerIdx(srvIdx);
+      setBuffering(true);
+
+      const handleActiveFail = (msg: string) => {
         if (activeSlotRef.current !== slot || loadedChannelIdsRef.current[slot] !== channel.id) return;
-        setBuffering(false);
-        setErrorMsg(msg);
-      },
-    });
+        clearActiveTimeout();
+        if (srvIdx + 1 < servers.length) {
+          showSyncToast(`${channel.name}: Server ${srvIdx + 2}/${servers.length}…`);
+          loadActiveServer(srvIdx + 1);
+          return;
+        }
+        advanceAfterActiveExhausted(msg);
+      };
+
+      activeFailHandlerRef.current = handleActiveFail;
+
+      activeTimeoutRef.current = window.setTimeout(() => {
+        if (activeSlotRef.current !== slot || loadedChannelIdsRef.current[slot] !== channel.id || hasPlayedOnceRef.current) {
+          return;
+        }
+        teardownSlot(slot);
+        handleActiveFail(`Timed out loading Server ${srvIdx + 1} (${serverTimeoutSeconds}s).`);
+      }, serverTimeoutMsRef.current);
+
+      attachSourceToSlot(slot, channel, {
+        mutedMode: mutedRef.current,
+        serverIdx: srvIdx,
+        onError: handleActiveFail,
+      });
+    };
+
+    loadActiveServer(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel.id, channel.streamUrl, reloadNonce, multiViewMode]);
 
@@ -1614,7 +2027,11 @@ export function WatchView({
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape' && !document.fullscreenElement) {
-        if (syncPanelOpen) setSyncPanelOpen(false);
+        if (syncPanelOpen || resPanelOpen || serverPanelOpen) {
+          setSyncPanelOpen(false);
+          setResPanelOpen(false);
+          setServerPanelOpen(false);
+        }
         else if (downStep > 0) setDownStep(0);
         else if (zoomReturn) restoreMultiViewFromZoom();
         else onBack();
@@ -1779,6 +2196,8 @@ export function WatchView({
     step4Mode,
     stripCategory,
     syncPanelOpen,
+    resPanelOpen,
+    serverPanelOpen,
     zoomReturn,
   ]);
 
@@ -1854,7 +2273,7 @@ export function WatchView({
             ref={playerBoxRef}
             onMouseMove={() => bumpControlsTimer(true)}
             onMouseLeave={() => {
-              if (downStep === 1 && !syncPanelOpen) setDownStep(0);
+              if (downStep === 1 && !syncPanelOpen && !resPanelOpen && !serverPanelOpen) setDownStep(0);
             }}
             className="group relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10"
           >
@@ -1908,7 +2327,13 @@ export function WatchView({
                   }}
                   onPlaying={() => {
                     if (activeSlotRef.current === slot) {
+                      const firstReady = !hasPlayedOnceRef.current;
+                      clearActiveTimeout();
                       hasPlayedOnceRef.current = true;
+                      failedSweepIdsRef.current.clear();
+                      if (firstReady) {
+                        lastZapAnchorRef.current = null;
+                      }
                       setPlaying(true);
                       setBuffering(false);
                       setErrorMsg(null);
@@ -1921,29 +2346,81 @@ export function WatchView({
                     if (activeSlotRef.current === slot) setPlaying(false);
                   }}
                   onWaiting={() => {
-                    if (activeSlotRef.current === slot) setBuffering(true);
+                    if (activeSlotRef.current !== slot) return;
+                    setBuffering(true);
+                    if (hasPlayedOnceRef.current && !errorMsg) {
+                      const now = Date.now();
+                      const recent = stallTimestampsRef.current.filter((t) => now - t <= 45000);
+                      recent.push(now);
+                      stallTimestampsRef.current = recent;
+                      if (playbackResolutionMode === 'auto') {
+                        setAutoPromoted1080(false);
+                        autoCooldownUntilRef.current = now + 30000;
+                        applyHlsResolutionCap(getSlotHls(slot), '720');
+                      }
+                      if (recent.length >= 2 && autoBufferBoost && !boostedBufferRef.current) {
+                        boostedBufferRef.current = true;
+                        const hls = getSlotHls(slot);
+                        if (hls) {
+                          const boostedSec = Math.min(40, Math.max(bufferMaxSec + 10, 28));
+                          hls.config.maxBufferLength = boostedSec;
+                          hls.config.maxMaxBufferLength = Math.min(45, boostedSec + 6);
+                        }
+                        showSyncToast('Auto-expanded buffer for smoother playback.');
+                      }
+                      if (recent.length >= 3) {
+                        stallTimestampsRef.current = [];
+                        const servers = getChannelServers(channel);
+                        if (activeServerIdxRef.current + 1 < servers.length) {
+                          const nextSrv = activeServerIdxRef.current + 1;
+                          showSyncToast(`${channel.name}: Server ${nextSrv + 1}/${servers.length}…`);
+                          startSeamlessSwitch(
+                            channel,
+                            downStep,
+                            false,
+                            1,
+                            lastSourceRef.current.mode,
+                            lastSourceRef.current.category,
+                            nextSrv
+                          );
+                        } else {
+                          const ctx = resolveErrorContext();
+                          const nextInfo = getNextInMode(channel, lastDirRef.current, ctx.mode, ctx.category);
+                          if (nextInfo && nextInfo.channel.id !== channel.id) {
+                            showSyncToast(`${channel.name} unstable — switching to ${nextInfo.channel.name}`);
+                            startSeamlessSwitch(
+                              nextInfo.channel,
+                              downStep,
+                              nextInfo.fromTape,
+                              lastDirRef.current,
+                              ctx.mode,
+                              nextInfo.nextCategory
+                            );
+                          }
+                        }
+                      }
+                    }
                   }}
                   onError={() => {
                     if (!loadedChannelIdsRef.current[slot]) return;
                     const msg =
                       'Unable to play this stream in the browser. Copy the URL or open directly on the Android TV APK.';
                     if (activeSlotRef.current === slot) {
-                      if (!errorMsg) {
+                      clearActiveTimeout();
+                      if (activeFailHandlerRef.current) {
+                        activeFailHandlerRef.current(msg);
+                      } else if (!errorMsg) {
                         setBuffering(false);
                         setErrorMsg(msg);
                       }
                     } else if (pendingSwitch && pendingSwitch.channel.id === loadedChannelIdsRef.current[slot]) {
-                      clearPreloadTimer();
-                      teardownSlot(slot);
-                      setPendingSwitch((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              error: msg,
-                              countdown: errorSkipSeconds > 0 ? errorSkipSeconds : null,
-                            }
-                          : prev
-                      );
+                      if (pendingCascadeFailRef.current) {
+                        pendingCascadeFailRef.current(msg);
+                      } else {
+                        clearPreloadTimer();
+                        teardownSlot(slot);
+                        setPendingSwitch(null);
+                      }
                     }
                   }}
                   onClick={isActive ? togglePlay : undefined}
@@ -1954,7 +2431,9 @@ export function WatchView({
             {multiViewMode === 1 && currentSyncMs < 0 && (
               <canvas
                 ref={videoDelayCanvasRef}
-                className="pointer-events-none absolute inset-0 z-[11] h-full w-full object-contain"
+                className={`pointer-events-none absolute inset-0 z-[11] h-full w-full object-contain transition-opacity duration-150 ${
+                  hasDelayedVideoFrame ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             )}
 
@@ -2249,10 +2728,9 @@ export function WatchView({
                 downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >
-              {/* Step 1: Compact Icon-Only Menu Bar (identical in 1-screen & 2-screen) */}
+              {/* Step 1: Compact Icon-Only Menu Bar + Resolution & Server Pickers */}
               {downStep === 1 && (
                 <>
-
                   {syncPanelOpen && (
                     <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2261,7 +2739,7 @@ export function WatchView({
                             Audio / Video Sync · {activeDisplayChannel.name}
                           </p>
                           <p className="text-[11px] text-white/70">
-                            This channel only · Saved automatically
+                            This channel only · Adjust in 100ms steps · Saved automatically
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -2277,8 +2755,8 @@ export function WatchView({
                             {activeDisplaySyncMs === 0
                               ? 'Synced (0ms)'
                               : activeDisplaySyncMs > 0
-                              ? `Audio +${activeDisplaySyncMs}ms`
-                              : `Video +${Math.abs(activeDisplaySyncMs)}ms`}
+                              ? `+${activeDisplaySyncMs}ms`
+                              : `${activeDisplaySyncMs}ms`}
                           </span>
                           <button
                             type="button"
@@ -2300,17 +2778,10 @@ export function WatchView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(activeDisplaySyncMs - 200)}
-                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs - 100)}
+                          className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
-                          Video +200ms
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAdjustSync(activeDisplaySyncMs - 50)}
-                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
-                        >
-                          Video +50ms
+                          -100ms
                         </button>
                         <button
                           type="button"
@@ -2321,17 +2792,17 @@ export function WatchView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(activeDisplaySyncMs + 50)}
-                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                          onClick={() => handleAdjustSync(activeDisplaySyncMs + 100)}
+                          className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
                         >
-                          Audio +50ms
+                          +100ms
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAdjustSync(activeDisplaySyncMs + 200)}
-                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                          onClick={() => setSyncPanelOpen(false)}
+                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white/90 hover:bg-white/20"
                         >
-                          Audio +200ms
+                          Done
                         </button>
                       </div>
                       {syncStatusMsg ? (
@@ -2342,10 +2813,113 @@ export function WatchView({
                             className="mt-2 text-[10px] text-white"
                             style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
                           >
-                            Audio too early: use Audio +ms · Audio behind video: use Video +ms
+                            Use -100ms / +100ms for fine lip-sync, or Auto Sync for live drift
                           </p>
                         )
                       )}
+                    </div>
+                  )}
+
+                  {resPanelOpen && (
+                    <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-bold text-white">
+                          Video Resolution · Auto starts 720p then steps up to 1080p
+                        </p>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-bold text-white">
+                            {formatResChipLabel(playbackResolutionMode)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setResPanelOpen(false)}
+                            aria-label="Close resolution panel"
+                            className="rounded-md p-1 text-white/75 hover:bg-white/15 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {(['auto', '480', '720', '1080'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              setAutoPromoted1080(false);
+                              autoCooldownUntilRef.current = 0;
+                              onSelectPlaybackResolutionMode?.(mode);
+                              bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
+                            }}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
+                              playbackResolutionMode === mode ? accentClass : 'bg-white/10 hover:bg-white/20'
+                            }`}
+                          >
+                            {formatResChipLabel(mode)}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setResPanelOpen(false)}
+                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white/90 hover:bg-white/20"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {serverPanelOpen && multiViewMode === 1 && getChannelServers(channel).length > 1 && (
+                    <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-bold text-white">
+                          Servers · {channel.name} (fastest first)
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setServerPanelOpen(false)}
+                          aria-label="Close server panel"
+                          className="rounded-md p-1 text-white/75 hover:bg-white/15 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {getChannelServers(channel).map((srv, idx) => (
+                          <button
+                            key={`${srv.streamUrl}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setServerPanelOpen(false);
+                              if (idx !== activeServerIdx) {
+                                showSyncToast(`Switching to Server ${idx + 1}/${getChannelServers(channel).length}…`);
+                                startSeamlessSwitch(
+                                  channel,
+                                  downStep,
+                                  false,
+                                  1,
+                                  lastSourceRef.current.mode,
+                                  lastSourceRef.current.category,
+                                  idx
+                                );
+                              }
+                              bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
+                            }}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
+                              idx === activeServerIdx ? accentClass : 'bg-white/10 hover:bg-white/20'
+                            }`}
+                          >
+                            S{idx + 1} · {srv.playlistName || 'Server'} ({srv.latencyMs !== null ? `${srv.latencyMs}ms` : 'Running'})
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setServerPanelOpen(false)}
+                          className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white/90 hover:bg-white/20"
+                        >
+                          Done
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -2401,7 +2975,14 @@ export function WatchView({
                       <button
                         type="button"
                         onClick={() => {
-                          setSyncPanelOpen((prev) => !prev);
+                          setSyncPanelOpen((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setResPanelOpen(false);
+                              setServerPanelOpen(false);
+                            }
+                            return next;
+                          });
                           bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
                         }}
                         aria-label="Audio sync"
@@ -2414,6 +2995,66 @@ export function WatchView({
                       >
                         <SlidersHorizontal className="h-4 w-4" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResPanelOpen((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setSyncPanelOpen(false);
+                              setServerPanelOpen(false);
+                            }
+                            return next;
+                          });
+                          bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
+                        }}
+                        aria-label={`Video resolution (${formatResChipLabel(playbackResolutionMode)})`}
+                        title={`Video resolution: ${formatResChipLabel(playbackResolutionMode)}`}
+                        className={`flex h-9 w-9 items-center justify-center rounded-full transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${
+                          resPanelOpen || playbackResolutionMode !== 'auto'
+                            ? `${accentClass} text-white`
+                            : 'bg-[#252530] text-white/90 ring-1 ring-white/10'
+                        }`}
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        >
+                          <rect x="2.5" y="4" width="19" height="13" rx="2.5" />
+                          <path d="M14.5 7.5H18V11" />
+                          <path d="M9.5 13.5H6V10" />
+                          <path d="M8.5 20.5H15.5" />
+                        </svg>
+                      </button>
+                      {multiViewMode === 1 && getChannelServers(channel).length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setServerPanelOpen((prev) => {
+                              const next = !prev;
+                              if (next) {
+                                setSyncPanelOpen(false);
+                                setResPanelOpen(false);
+                              }
+                              return next;
+                            });
+                            bumpControlsTimer(false, Math.max(overlayTimeoutMsRef.current, 15000));
+                          }}
+                          className={`inline-flex h-9 items-center justify-center rounded-full px-3 text-xs font-semibold tabular-nums transition-all hover:scale-105 hover:bg-[#f5f5f8] hover:text-[#0e0e12] focus-visible:scale-105 focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] focus-visible:outline-none ${
+                            serverPanelOpen
+                              ? `${accentClass} text-white`
+                              : 'bg-[#252530] text-white/90 ring-1 ring-white/10'
+                          }`}
+                        >
+                          S{activeServerIdx + 1}/{getChannelServers(channel).length}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {

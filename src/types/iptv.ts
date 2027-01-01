@@ -21,6 +21,16 @@ export interface IptvPlaylist {
   isDefault?: boolean;
 }
 
+export interface ChannelServer {
+  streamUrl: string;
+  playlistId: string;
+  playlistName: string;
+  httpReferrer?: string;
+  userAgent?: string;
+  status: ChannelStatus;
+  latencyMs: number | null;
+}
+
 export interface IptvChannel {
   id: string;
   playlistId: string;
@@ -40,6 +50,7 @@ export interface IptvChannel {
   latencyMs: number | null;
   statusReason?: string;
   lastCheckedAt?: number;
+  servers?: ChannelServer[];
 }
 
 export interface EpgProgram {
@@ -79,6 +90,10 @@ export type PlayerStep2Mode = 'recent' | 'frequent' | 'favorite';
 export type PlayerStepMode = 'none' | 'recent' | 'frequent' | 'favorite' | 'category' | 'all';
 
 export type PlayerStripNavMode = 'instant' | 'confirm';
+
+export type PlaybackResolutionMode = 'auto' | '480' | '720' | '1080';
+
+export type BufferProfile = 'fast' | 'balanced' | 'smooth' | 'custom';
 
 export type NavSection =
   | 'home'

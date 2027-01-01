@@ -25,24 +25,32 @@ It opens fast, stays easy to read from the sofa, and lets you browse, scan, orga
 ### 2. Three Built-In Playlists (Ready to Watch)
 The app comes pre-loaded with 3 playlists (**BDIX IPTV**, **Mrgify BDIX IPTV**, and **Rokon IPTV**) plus live TV guide (EPG) info showing what is playing now. You can also add, edit, turn off, or scan your own playlists in batches of 500 channels.
 
-### 3. Smooth Channel Switching (No Black Flash)
-- When you change channels with **Left / Right** or **CH+ / CH-**, the current channel keeps playing while the next channel prepares quietly in the background.
-- Once the next channel is ready, it switches smoothly with **no black screen**.
-- If the next channel is dead or too slow, the app stays on your current working channel and shows a small message.
+### 3. Smooth Channel Switching, Max-5 Multi-Server Failover & 10s Zap Memory
+- When you change channels with **Left / Right** or **CH+ / CH-**, the current channel keeps playing while the next channel prepares quietly in the background (**no black screen**).
+- **10-Second Sequential Zap Cursor**: If you press **Right** repeatedly within 10 seconds while channels are still connecting or unreachable, the app remembers your step cursor and keeps advancing cleanly (`A → B → C → …`) instead of getting stuck on the same broken channel.
+- **Max 5 Verified Running Servers**: If multiple playlists have the same channel name with different working stream links, the app combines up to **5 distinct running servers** (sorted fastest-first; exact duplicates and offline links are ignored). You can pick any server manually from the `S1/N` button in Step 1.
+- **Automatic Next-Channel Failover (No Retry Popup)**: If all running servers for a channel fail or buffer-stall repeatedly, the app skips straight to the next working channel without throwing an interrupting Retry popup.
 - **Clean Loading Indicators**:
   - If the **same channel** is buffering for a moment, you only see a quiet spinning circle in the **top-left corner** (no arrow).
   - If you are **loading the next or previous channel**, a side loading card shows that channel's **logo inside a spinning ring** with an arrow.
 
 ### 4. The 4-Step Remote Menu (Press Down While Watching)
 - **Step 0 (Full Screen)**: Just video. `Left / Right` or `CH+ / CH-` switches channels. `OK` or `Down` opens the menu.
-- **Step 1 (Main Controls)**: Shows the channel name, live show progress, **Play/Pause**, **Audio Sync** (fix lip-sync delay per channel), **Multi-View**, **Favorite**, **Hide**, and **Exit**.
+- **Step 1 (Main Controls)**: Shows the channel name, live show progress, and uniform circular icon buttons on the right:
+  - **Play / Pause**
+  - **Dual-Screen Toggle** (direct 1 ↔ 2 screen switch)
+  - **Audio Sync** — per-channel lip-sync tool with **`Auto Sync`**, **`-100ms`**, **`Reset 0ms`**, **`+100ms`**, and **`Done`**
+  - **Video Resolution Logo Icon** — switch between **`Auto`** *(starts at `720p` for fast start and steps up to `1080p` after steady playback)*, **`480p`**, **`720p`**, or **`1080p`**
+  - **Multi-Server Picker (`S1/N`)** *(shown when the channel has 2–5 running servers)*
+  - **Favorite**, **Hide**, and **Close**
 - **Steps 2, 3, 4 (Quick Channel Bars)**: Three customizable horizontal bars (for example: **Recent**, **Frequent**, **Favorites**, **Category**, **All**, or **Off**).
 - The bar glides smoothly with your active channel resting around the **left-center** so you can always see what comes before and after.
 
-### 5. Two Ways to Browse the Quick Bars (Pick Your Style)
-In **Settings → Player & Remote**, choose how **Left / Right** behaves inside Steps 2–4:
-- **Way 1 — Auto-Load (Default)**: Every press of Left or Right immediately starts loading the highlighted channel.
-- **Way 2 — Move First, OK to Load**: Move the highlight freely across the bar while the current channel keeps playing, then press **OK** to switch when you find the one you want.
+### 5. Two Ways to Browse + Buffer, Network & Audio Leveling
+In **Settings → Player & Remote**, you can customize:
+- **Left / Right inside Steps 2–4**: **Way 1 — Auto-Load (Default)** immediately loads the highlighted channel; **Way 2 — Move First, OK to Load** lets you browse freely before pressing **OK**.
+- **Buffer & Network Profiles**: Choose **Fast** (`900ms / 12s`), **Balanced** (`1200ms / 18s`), **Smooth** (`2000ms / 30s`), or **Custom** (`800ms–4000ms` start buffer and **`8s–40s` max buffer** — no fixed 14/18 MB byte cap), plus **Auto-expand on stalls** and **Server wait timeout** (`1s–10s`, default `4s`).
+- **Auto Audio Leveling (Default On)**: Gently evens out loud commercials and quiet voices across channels so your TV volume stays comfortable.
 
 ### 6. Dual-Screen Multi-View: Customizable `50/50`–`90/10` Split
 Works in **both** the **Main Profile** and the **Private Profile**!
@@ -95,11 +103,12 @@ Please keep these things exactly the same unless I ask to change them:
 - Calm dark Google TV look, easy to read from the couch with a TV remote.
 - Smoothly runs on a Xiaomi TV Box with 2 GB RAM.
 - The left sidebar stays closed until I press Left at the edge.
-- Switching channels loads quietly in the background with no black flash.
-- The 4-step Down menu works the same (Step 1 controls + Steps 2–4 smooth channel bars).
+- Switching channels loads quietly in the background with no black flash, remembers rapid Left/Right steps for 10 seconds, tries up to 5 distinct verified running servers per channel, and auto-skips straight to the next working channel without Retry popups if all servers fail.
+- The 4-step Down menu works the same: Step 1 has uniform circular icon buttons (Play/Pause, Dual-Screen, Audio Sync with Auto Sync / -100ms / Reset 0ms / +100ms, Video Resolution logo icon with Auto 720p->1080p / 480p / 720p / 1080p, optional S1/N server pill, Favorite, Hide, Close) + Steps 2–4 smooth channel bars.
+- Settings → Player & Remote includes customizable Buffer & Network presets (Fast, Balanced, Smooth, Custom start 800–4000ms and max 8–40s with no fixed 14/18 MB byte cap), Auto-expand on stalls, Server wait timeout (1s–10s), and Balanced Auto Audio Leveling (default On).
 - Dual-Screen Multi-View lets me watch 2 clean 16:9 channels in a customizable 50/50–90/10 split (default 70/30, adjustable in 1% steps) where the active screen stays big on its own side with zero buffering (no 1/2 or Audio badges inside the video frames), shows full details right below each video, uses OK for Play/Pause, Down for the exact same floating transparent 4-step menu over the bottom (with direct 1↔2 toggle icon), hands off the active stream across 1↔2 with zero re-buffering while stopping only the passive channel when I click 1-Screen, restores my pair on Back keeping any new channel (a,b -> expand a -> f -> Back -> f,b), and exits on the next Back.
 - Remote button hints default to On at 45% opacity and can be shown/hidden or adjusted (25%, 50%, 75%, 100%) in Settings → Player & Remote across the player, Dual-Screen, channel strips, and audio sync panel.
-- Main and Private profiles stay completely separate (including Multi-View slots).
+- Main and Private profiles stay completely separate (including Multi-View slots and per-channel Audio Sync offsets).
 - Backup saves inside the app as "iptv-data-backup.json" and overwrites the old one to save space, while Restore still finds older backups too.
 - In-app Updates install cleanly over the old app.
 
@@ -167,33 +176,34 @@ Native Google TV dark aesthetic with matte surfaces, hairline borders, and stadi
 ### Android App (`android/app/src/main/java/com/cinemahub/tv/`)
 - `MainActivity.kt` — Entry point, installs `CrashDiagnostics`, configures low-RAM Coil `ImageLoader`, wires Google TV Voice Search (`RecognizerIntent`) and playlist file picker (`OpenMultipleDocuments` safely wrapped). Zero external intents used for Backup/Restore.
 - **Data Layer (`data/`)**:
-  - `Models.kt` — `IptvPlaylist`, `IptvChannel`, `ChannelStatus` (`WORKING`, `OFFLINE`, `RESTRICTED`, `UNTESTED`), `EpgProgram`, `EpgSnapshot`, `NavSection`, `PlaylistScope` (`STANDARD`, `INCOGNITO`), `ScanProgress`.
-  - `CatalogData.kt` — Default 3 playlists + EPG URLs, `inferChannelLanguage(...)`, `detectBrandGroups(...)`, `buildDisplayCategories(...)`, `effectiveCategory(...)`, `normalizeStreamUrl(...)`, `findEpgSnapshot(...)`, `MAX_RECENT_DISPLAY = 10`, `DEFAULT_SELECTED_LANGUAGES`, `ALL_LANGUAGES_SENTINEL`, `sha256Hex(...)`.
+  - `Models.kt` — `IptvPlaylist`, `IptvChannel`, `ChannelServer` (verified running mirror metadata with `streamUrl`, `playlistName`, `latencyMs`), `ChannelStatus` (`WORKING`, `OFFLINE`, `RESTRICTED`, `UNTESTED`), `EpgProgram`, `EpgSnapshot`, `NavSection`, `PlaylistScope` (`STANDARD`, `INCOGNITO`), `ScanProgress`.
+  - `CatalogData.kt` — Default 3 playlists + EPG URLs, `buildRunningServers(...)` (dedupes exact URLs, filters strictly to `ChannelStatus.WORKING`, ranks fastest-first, caps at 5 servers per channel), `inferChannelLanguage(...)`, `detectBrandGroups(...)`, `buildDisplayCategories(...)`, `effectiveCategory(...)`, `normalizeStreamUrl(...)`, `findEpgSnapshot(...)`, `MAX_RECENT_DISPLAY = 10`, `DEFAULT_SELECTED_LANGUAGES`, `ALL_LANGUAGES_SENTINEL`, `sha256Hex(...)`.
   - `MediaServerClient.kt` — Parallel M3U/M3U8 parser, XMLTV / `.xml.gz` EPG fetcher, fast stream health prober returning `status`, `latencyMs`, `statusReason`.
-  - `PreferencesRepository.kt` — 3-phase boot models (`FastBootData`, `StartupData`), all DataStore keys, cached JSON catalog files, `loadMultiViewSlots` / `saveMultiViewSlots` (wiped in `clearIncognitoAll` & `deleteProfile2All`), and Full Backup v3 serialization/parsing.
+  - `PreferencesRepository.kt` — 3-phase boot models (`FastBootData`, `StartupData`), all DataStore keys (including resolution, buffer presets, timeout, audio leveling), cached JSON catalog files, `loadMultiViewSlots` / `saveMultiViewSlots` (wiped in `clearIncognitoAll` & `deleteProfile2All`), and Full Backup v3 serialization/parsing.
   - `BackupStorage.kt` — **100% in-app storage engine** (`FIXED_BACKUP_FILE_NAME = "iptv-data-backup.json"`). Uses `MediaStore.Downloads` / `MediaStore.Files` (`IS_PENDING`) on Android 10–14 so backups survive uninstall with zero special permissions, plus POSIX access for USB drives, subfolders, and private app storage fallback.
   - `AppUpdater.kt` — Release checker against `version.json`, downloader for `IPTV-AndroidTV.apk`, and `FileProvider` install launcher.
   - `CrashDiagnostics.kt` — Captures uncaught exceptions with crash code, summary, last remote action, exception line, and full stack trace in `filesDir`.
 - **UI Theme (`ui/theme/`)**:
   - `CinemaHubTheme.kt` — Google TV dark theme tokens.
 - **UI Screens & State (`ui/screens/`)** *(modularized from the original monolithic `CinemaHubApp` to avoid JVM `Method too large`)*:
-  - `CinemaHubAppState.kt` — Holds reactive app state (`ScopeCatalogState` including `multiViewSlots`, player settings including `playerStripNavMode`, dialog state, backup/update state).
+  - `CinemaHubAppState.kt` — Holds reactive app state (`ScopeCatalogState` including `multiViewSlots`, player settings including `playerStripNavMode`, `playbackResolutionMode`, `bufferProfile`, `bufferStartMs`, `bufferMaxSec`, `autoBufferBoost`, `serverTimeoutSeconds`, `autoAudioLeveling`, dialog state, backup/update state).
   - `CinemaHubController.kt` — Business logic, 3-phase boot loader (loads `multiViewSlots` after `bootLoaded`), playlist scanning, backup/restore runners, Profile 2 management, update checks, and persistence callbacks.
   - `CinemaHubScreens.kt` — Root `CinemaHubApp` UI composition, strict opt-in left sidebar rail, navigation router, `IptvPlayerScreen` wiring (full parity for Main & Profile 2), `SettingsScreen` wiring, and modal backup dialogs.
   - `HomeAndCatalogScreens.kt` — `HomeIptvScreen` (shelves, search bar, voice search, Hold-OK quick menu) and `FavoritesIptvScreen`.
   - `LiveTvAndSearchScreens.kt` — `PlaylistsIptvScreen`, `IncognitoWorkspaceScreen` (Profile 2), `SearchIptvScreen`, and `TvTextField` (click-to-activate keyboard).
-  - `DetailsAndPlayerScreens.kt` — `IptvPlayerScreen`: standby load-first-then-switch `PlayerHolder`, `ChannelAudioDelayProcessor`, unified floating transparent 4-step Down overlay (`PlayerBottomOverlay`) shared across 1-Screen & 2-Screen, direct `1 ↔ 2` zero-buffer ExoPlayer handoff (`handoffActiveToDualSlot` / `reclaimDualSlotToSingle`), `restoreMultiViewFromZoom()`, virtualized left-center `LazyRow` strips, same-channel vs directional loading indicators, and auto-skip error overlay.
+  - `DetailsAndPlayerScreens.kt` — `IptvPlayerScreen`: standby load-first-then-switch `PlayerHolder`, `ChannelAudioDelayProcessor` (`-2000..+2000ms` saved; `Auto Sync`, `-100ms`, `Reset 0ms`, `+100ms`), `AudioLevelerController` (`DynamicsProcessing`/`LoudnessEnhancer`), Smart Video Resolution (`Auto` 720p→1080p / `480p` / `720p` / `1080p`), max-5 running server cascade + 10s zap cursor (`resolveZapAnchorId`) + Retry-popup-free next-channel sweep, unified floating transparent 4-step Down overlay (`PlayerBottomOverlay`) shared across 1-Screen & 2-Screen, direct `1 ↔ 2` zero-buffer ExoPlayer handoff (`handoffActiveToDualSlot` / `reclaimDualSlotToSingle`), `restoreMultiViewFromZoom()`, virtualized left-center `LazyRow` strips, and same-channel vs directional loading indicators.
   - `MultiViewPlayer.kt` — Persistent 2-slot `DualViewStage` (`BoxWithConstraints` + stable `key(slotIdx)`), customizable `50/50`–`90/10` (default `70/30`) in-place split via `splitActivePct`, external `ExoPlayer` adoption/surface-safe handoff for zero-buffer `1 ↔ 2` switching, spotless 16:9 video frames with quiet centered Pause overlay when paused, per-column details below each video (`DualViewColumn`), `720p / 6 MB` per-slot ExoPlayer pool, per-tile audio muting, lifecycle pause/resume, isolated error/Retry overlay, and guarded `DisposableEffect` decoder release.
-  - `SettingsScreen.kt` — 4-tab Google TV settings interface (includes global **Dual-Screen split ratio** and **Remote hints** cards under `Player & Remote`).
+  - `SettingsScreen.kt` — 4-tab Google TV settings interface (includes global **Buffer & Network**, **Server wait timeout**, **Auto audio leveling**, **Dual-Screen split ratio**, and **Remote hints** cards under `Player & Remote`).
   - `AppUpdatesCard.kt` — In-app update check / progress / install card inside `Settings → Profile & Data`.
   - `BackupDialogs.kt` — Modal Compose `Dialog` + `BackHandler` + `focusGroup()` for `BackupFolderPickerDialog` and `BackupFileChooserDialog` (prevents focus leaking to background or Back exiting the app).
-  - `BackupRestoreHelpers.kt` — Builds/applies v3 backup snapshot JSON including `playerStripNavMode`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, and Profile 2 data.
-  - `TvComponents.kt` — `TvActionButton`, `TvIconActionButton`, crisp vector icons (`Play`, `Pause`, `SplitScreen`, `SingleScreen`, `Sliders`, `Star`, `EyeOff`, `Close`), `TvFilterChip`, `YouTubeChannelCard`, `CrashReportDialog`, `LoadingCircleSpinner`.
+  - `BackupRestoreHelpers.kt` — Builds/applies v3 backup snapshot JSON including `playerStripNavMode`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `playbackResolutionMode`, `bufferProfile`, `bufferStartMs`, `bufferMaxSec`, `autoBufferBoost`, `serverTimeoutSeconds`, `autoAudioLeveling`, and Profile 2 data.
+  - `TvComponents.kt` — `TvActionButton`, `TvIconActionButton`, crisp vector icons (`Play`, `Pause`, `SplitScreen`, `SingleScreen`, `Sliders`, `Resolution`, `Star`, `EyeOff`, `Close`), `TvFilterChip`, `YouTubeChannelCard`, `CrashReportDialog`, `LoadingCircleSpinner`.
 
 ### Web Preview (`src/`)
 - `src/App.tsx` — Root shell, Google TV sidebar rail, routing, keyboard/D-pad handlers.
-- `src/hooks/useIptvStore.ts` — Persistent store (`localStorage`), separate Standard & Incognito state, `playerStripNavMode`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `multiViewSlots` / `incMultiViewSlots` (`setMultiViewSlots`, cleared in `clearIncognitoAll`).
-- `src/components/WatchView.tsx` — TV-parity player view with unified floating transparent 4-step bottom overlay (identical in 1-Screen & 2-Screen), HLS playback, zero-buffer `hls.js` `detachMedia`/`attachMedia` handoff across `1 ↔ 2`, fixed-stride (`144px` + `10px` = `154px`) virtualized strip track with cancelable 180ms `easeOutCubic` `requestAnimationFrame` glide toward `(cursorStripIdx - 2) * 154`, direct 1-click `1 ↔ 2` toggle, `restoreMultiViewFromZoom()`, and global remote-hint visibility/opacity.
+- `src/data/defaultPlaylists.ts` — Playlist links + `buildRunningChannelServers(...)` (deduped exact URLs, strictly `status === 'working'`, sorted fastest-first, max 5 servers).
+- `src/hooks/useIptvStore.ts` — Persistent store (`localStorage`), separate Standard & Incognito state, `playerStripNavMode`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `playbackResolutionMode`, `bufferProfile`, `bufferStartMs`, `bufferMaxSec`, `autoBufferBoost`, `serverTimeoutSeconds`, `autoAudioLeveling`, `multiViewSlots` / `incMultiViewSlots` (`setMultiViewSlots`, cleared in `clearIncognitoAll`).
+- `src/components/WatchView.tsx` — TV-parity player view with unified floating transparent 4-step bottom overlay (identical in 1-Screen & 2-Screen), `hls.js` playback with order-independent resolution capping (`Auto` 720p→1080p / `480p` / `720p` / `1080p`), Web Audio `DynamicsCompressorNode` leveling + `DelayNode` / CORS-safe frame-canvas sync (`Auto Sync`, `-100ms`, `Reset 0ms`, `+100ms`), 10s zap cursor + Retry-free multi-server cascade, zero-buffer `hls.js` `detachMedia`/`attachMedia` handoff across `1 ↔ 2`, fixed-stride (`144px` + `10px` = `154px`) virtualized strip track with cancelable 180ms `easeOutCubic` `requestAnimationFrame` glide toward `(cursorStripIdx - 2) * 154`, direct 1-click `1 ↔ 2` toggle, `restoreMultiViewFromZoom()`, and global remote-hint visibility/opacity.
 - `src/components/MultiViewGrid.tsx` — Persistent 2-slot `DualViewStage` (`key={slotIdx}`) using CSS `left`/`width` repositioning for zero-buffer dynamic `splitActivePct` (`50/50`–`90/10`) flips, `bindManagedHlsListeners` / `DualSlotClaimFn` zero-buffer `Hls` handoff, spotless 16:9 video frames with quiet centered Pause overlay, full per-column details below each video, and `hls.js` tuned with `capLevelToPlayerSize: true`.
 - `src/components/TvControls.tsx`, `SettingsView.tsx`, `IncognitoView.tsx`, `TvBackupDialogs.tsx`, `TvAppUpdatesCard.tsx`, `LiveTvView.tsx`, `PlaylistsView.tsx`, `SearchView.tsx`, `ChannelCard.tsx`, `ChannelShelf.tsx`.
 
@@ -221,28 +231,36 @@ Enabled by default on first launch:
 
 ---
 
-## 6. Single-Player Engine, Buffers & Loading Indicators
+## 6. Single-Player Engine, Multi-Server Failover, Resolution, Sync & Buffers
 Works identically in **Main Profile** and **Profile 2**:
 - **Zero-Black-Screen Standby Handoff (`PlayerHolder`)**:
   - `PlayerView` sets `setKeepContentOnPlayerReset(true)` and `setShutterBackgroundColor(TRANSPARENT)`.
   - 220ms rapid-zap debounce spawns an on-demand muted `standbyPlayer` (`volume = 0f`, no video surface, `handleAudioFocus = false`).
   - On `Player.STATE_READY`: atomic swap (`playerView.player = standbyPlayer`, `volume = 1f`, update history/watch count, release old player).
-  - Non-decoder error or 10s timeout discards standby and keeps the current live channel playing uninterrupted. Decoder/codec conflicts fall back once to direct single-player load.
-- **Buffer Profiles (tuned for 2 GB RAM)**:
-  - **Android Main Active ExoPlayer**: `minBufferMs = 6_000`, `maxBufferMs = 18_000`, `bufferForPlaybackMs = 1_200`, `bufferForPlaybackAfterRebufferMs = 4_000`, `targetBufferBytes = 14 MB`.
+- **10-Second Sequential Zap Cursor & Retry-Free Auto-Failover**:
+  - Rapid `Left / Right` / `CH+ / CH-` presses update `lastZapAnchorId` / `lastZapAnchorAtMs` (`resolveZapAnchorId()`), advancing sequentially (`A → B → C`) for up to `10s` even while an intermediate channel is still connecting or failing.
+  - Each channel aggregates up to **5 distinct verified running servers** (`ChannelStatus.WORKING`, exact duplicate URLs excluded, fastest latency first).
+  - On standby timeout (`serverTimeoutSeconds`, `1s–10s`, default `4s`), network/playback error, or repeated buffering stalls (`>= 3` stalls in `45s`), playback cascades across remaining running servers `S1..S5`, and once all servers for that channel fail, skips automatically to the next channel (`failedSweepIds` capped at 12 to prevent infinite loops) **with no blocking Retry popup**.
+- **Global Customizable Buffer Profiles (No Fixed 14/18 MB Cap)**:
+  - Presets in **Settings → Player & Remote**: **Fast** (`900ms` / `12s`), **Balanced** (`1200ms` / `18s`), **Smooth** (`2000ms` / `30s`), and **Custom** (`bufferStartMs` `800..4000ms`, `bufferMaxSec` **`8..40s`**).
+  - **Auto-Expand on Stalls (`autoBufferBoost`, default On)**: If `>= 2` stalls occur within `45s`, max buffer expands dynamically (`min(40, max(baseMaxSec + 10, 28))`s) without any fixed `14 MB` / `18 MB` RAM ceiling.
   - **Android Standby Preload ExoPlayer**: `minBufferMs = 2_000`, `maxBufferMs = 6_000`, `bufferForPlaybackMs = 1_000`, `bufferForPlaybackAfterRebufferMs = 1_800`, `targetBufferBytes = 4 MB`.
-  - **Web Single Player (`WatchView.tsx` `hls.js`)**: `backBufferLength: 12`, `maxBufferLength: 18`, `maxMaxBufferLength: 24`.
+  - **Web Single Player (`WatchView.tsx` `hls.js`)**: `backBufferLength: 6..18s` (adaptive `effMaxSec / 2`), `maxBufferLength: effMaxSec`, `maxMaxBufferLength: min(45, effMaxSec + 6)`.
+- **Smart Video Resolution (`playbackResolutionMode`)**:
+  - Modes: **`auto`** *(Smart Auto — starts capped at `720p` (`1280×720`) and steps up to `1080p` (`1920×1080`) after `>= 7s` of steady healthy playback with buffered ahead time)*, **`480`**, **`720`**, or **`1080`**. Rebuffering in `auto` drops back to `720p` with a `30s` cooldown.
+  - Web `applyHlsResolutionCap(...)` inspects `hls.levels` regardless of ascending or descending variant order and enforces `480p`/`720p`/`1080p` live.
+- **Audio Sync & Balanced TV Auto Audio Leveling**:
+  - Per-channel Audio Sync (`-2000..+2000ms`) controlled via `Auto Sync` | `-100ms` | `Reset 0ms` | `+100ms` | `Done`. Stock Media3 sink at `0ms`; attaches `ChannelAudioDelayProcessor` when positive delay (`> 0ms`) is active; Web uses Web Audio `DelayNode` for `> 0ms` (guarded against non-CORS native streams) and frame-buffered `<canvas>` video delay for `< 0ms`.
+  - **Auto Audio Leveling (`autoAudioLeveling`, default On)**: Android uses `DynamicsProcessing` (API 28+, fallback `LoudnessEnhancer`) on the active `audioSessionId`; Web attaches a `DynamicsCompressorNode` (`-20 dB`, `3.5:1`) + makeup gain (`1.35x`) on MSE/same-origin streams.
 - **Distinct Buffering Indicators**:
   - **Same-channel rebuffer (`isSameChannelBuffering`)**: quiet **top-left corner spinner only — NO directional arrow**.
   - **Channel-switch preload (`isPreloadingNext`)**: side loading card showing the **target channel's logo inside a spinning ring** + directional arrow next to `"Loading next…"`.
-- **Audio Delay**: Stock Media3 sink at `0ms`; attaches `ChannelAudioDelayProcessor` only when per-channel positive offset (`> 0ms`) is active.
-- **Error Overlay & Auto-Skip**: Configurable countdown (`Off` or `1s–10s`, default `3s`) with optional `Skip now`, `Stay here`, `Retry`, `Exit`.
 
 ---
 
 ## 7. 4-Step Controller, Strip Nav Modes & Smooth Scrolling
 - **Step 0 (Fullscreen)**: `Left/Right` seamless zap, `CH+/CH-` zap all, `OK/Down` open Step 1, `Back` exit (or `restoreMultiViewFromZoom()` if zoomed from Multi-View).
-- **Step 1 (Compact Icon-Only Bar)**: Channel title, category, live EPG progress on the left, plus uniform icon-only circular controls on the right: **Play/Pause**, direct **1 ↔ 2 Screen toggle**, **Audio Sync**, **Favorite**, **Hide**, and **Close** (plus Web-only Mute/Prev/Next/Reload/Browser Fullscreen icons where applicable).
+- **Step 1 (Compact Icon Bar + Expandable Panels)**: Channel title, category, live EPG progress on the left, plus uniform circular icon controls on the right: **Play/Pause**, direct **1 ↔ 2 Screen toggle**, **Audio Sync**, **Video Resolution logo icon**, conditional **`S1/N` Server Switcher** pill (when >1 running server), **Favorite**, **Hide**, and **Close** (plus Web-only Mute/Prev/Next/Reload/Browser Fullscreen icons where applicable).
 - **Steps 2–4 (Quick Strips)**: Customizable (`Recent`, `Frequent`, `Favorites`, `Category`, `All`, or `Off` for Steps 3–4).
 - **Left/Right Browse Mode (`playerStripNavMode`)**:
   - `"instant"` (**Way 1**, default): moving Left/Right auto-loads the highlighted channel.
@@ -297,7 +315,7 @@ Many Android TV boxes lack `com.android.documentsui`, so Backup & Restore runs *
 - **Modal Focus Trap (`BackupDialogs.kt`)**: Wrapped in Compose `Dialog` + `BackHandler` + `focusGroup()` so D-pad stays strictly inside the modal and `Back` dismisses only the dialog.
 - **Backup JSON Schema (v3)**:
   - **Main Profile**: `playlists`, `channels` (up to 20,000, with `status`, `latencyMs`, `statusReason`, `lastCheckedAt`), `favorites`, `hidden`, `recentIds`, `watchCounts`, `channelSyncOffsets`, `lastScanAt`.
-  - **Settings**: `selectedLanguages`, `disabledCategories`, `disabledBrandGroups`, `sidebarPinned`, `scanMode`, `scanIntervalDays`, `thumbnailSize`, `maxLatencyMs`, `playerStep2Mode`, `playerStep3Mode`, `playerStep4Mode`, `playerStripNavMode`, `playerControlsTimeoutSeconds`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `showHomeFavorites`, `showHomeFrequent`, `showHomeRecent`, `showHomeCategories`, `customBrandRowsEnabled`, `errorSkipSeconds`, `showSkipNowButton`, `showStayHereButton`.
+  - **Settings**: `selectedLanguages`, `disabledCategories`, `disabledBrandGroups`, `sidebarPinned`, `scanMode`, `scanIntervalDays`, `thumbnailSize`, `maxLatencyMs`, `playerStep2Mode`, `playerStep3Mode`, `playerStep4Mode`, `playerStripNavMode`, `playerControlsTimeoutSeconds`, `dualViewSplitPct`, `showRemoteHints`, `remoteHintsOpacity`, `playbackResolutionMode`, `bufferProfile`, `bufferStartMs`, `bufferMaxSec`, `autoBufferBoost`, `serverTimeoutSeconds`, `autoAudioLeveling`, `showHomeFavorites`, `showHomeFrequent`, `showHomeRecent`, `showHomeCategories`, `customBrandRowsEnabled`, `errorSkipSeconds`, `showSkipNowButton`, `showStayHereButton`.
   - **Profile 2 (`profile2`)**: `enabled`, `name`, `autoDeleteDays`, `lastUsedAt`, `pinHash`, `playlists`, `channels` (up to 10,000), `favorites`, `hidden`, `recentIds`, `watchCounts`, `channelSyncOffsets`.
 
 ---
@@ -308,7 +326,7 @@ Many Android TV boxes lack `com.android.documentsui`, so Backup & Restore runs *
 - **Standard**: `std_playlists_json`, `std_favorites_json`, `std_recent_json`, `std_watch_counts_json`, `std_hidden_ids_json`, `std_file_channels_json`, `std_channel_sync_offsets_json`, `std_multiview_slots_json`, `std_selected_languages_json`, `std_selected_languages_configured_v1`, `std_selected_languages_sentinel_v2`
 - **Display & Filters**: `thumbnail_size`, `max_latency_ms`, `show_home_favorites`, `show_home_frequent`, `show_home_recent`, `show_home_categories`, `custom_brand_rows_enabled`, `disabled_brand_groups_json`, `disabled_categories_json`, `sidebar_pinned_json`
 - **Scanning**: `auto_scan_launch`, `scan_mode`, `scan_interval_days`, `last_scan_at`
-- **Player**: `player_step2_mode`, `player_step3_mode`, `player_step4_mode`, `player_controls_timeout_sec`, `player_strip_nav_mode`, `dual_view_split_pct` (`50..90`, default `70`), `show_remote_hints` (default `true`), `remote_hints_opacity` (`10..100`, default `45`), `error_skip_seconds`, `show_skip_now_button`, `show_stay_here_button`
+- **Player, Resolution, Buffer & Audio**: `player_step2_mode`, `player_step3_mode`, `player_step4_mode`, `player_controls_timeout_sec`, `player_strip_nav_mode`, `dual_view_split_pct` (`50..90`, default `70`), `show_remote_hints` (default `true`), `remote_hints_opacity` (`10..100`, default `45`), `playback_resolution_mode` (`"auto"` | `"480"` | `"720"` | `"1080"`), `buffer_profile` (`"fast"` | `"balanced"` | `"smooth"` | `"custom"`), `buffer_start_ms` (`800..4000`, default `1200`), `buffer_max_sec` (`8..40`, default `18`), `auto_buffer_boost` (default `true`), `server_timeout_seconds` (`1..10`, default `4`), `auto_audio_leveling` (default `true`), `error_skip_seconds`, `show_skip_now_button`, `show_stay_here_button`
 - **Profile 2 (Isolated)**: `profile2_enabled`, `profile2_name`, `profile2_autodelete_days`, `profile2_last_used_at`, `inc_pin_hash`, `inc_playlists_json`, `inc_favorites_json`, `inc_recent_json`, `inc_watch_counts_json`, `inc_hidden_ids_json`, `inc_file_channels_json`, `inc_channel_sync_offsets_json`, `inc_multiview_slots_json`
 - **Backup Folder**: `backup_folder_id`, `backup_folder_path`, `backup_folder_label`
 
@@ -317,6 +335,14 @@ Many Android TV boxes lack `com.android.documentsui`, so Backup & Restore runs *
 - `iptv_dual_view_split_pct_v1` (`50..90`, default `70`)
 - `iptv_show_remote_hints_v1` (boolean, default `true`)
 - `iptv_remote_hints_opacity_v1` (`10..100`, default `45`)
+- `iptv_playback_resolution_mode_v1` (`"auto"` | `"480"` | `"720"` | `"1080"`)
+- `iptv_buffer_profile_v1` (`"fast"` | `"balanced"` | `"smooth"` | `"custom"`)
+- `iptv_buffer_start_ms_v1` (`800..4000`, default `1200`)
+- `iptv_buffer_max_sec_v1` (`8..40`, default `18`)
+- `iptv_auto_buffer_boost_v1` (boolean, default `true`)
+- `iptv_server_timeout_seconds_v1` (`1..10`, default `4`)
+- `iptv_auto_audio_leveling_v1` (boolean, default `true`)
+- `iptv_channel_sync_offsets_v1` / `iptv_inc_channel_sync_offsets_v1`
 - `iptv_multiview_slots_v1` (Main Profile Multi-View slots)
 - `iptv_inc_multiview_slots_v1` (Private Profile Multi-View slots, wiped in `clearIncognitoAll`)
 
@@ -325,5 +351,5 @@ Many Android TV boxes lack `com.android.documentsui`, so Backup & Restore runs *
 ## 12. Settings Tabs (4 Sections) & Diagnostics
 1. **Filters & Sidebar**: Languages (default Bangla + Hindi), Categories ON/OFF, Sidebar pinned shortcuts, Restore Hidden Channels.
 2. **Home & Display**: Thumbnail Size (`Small` 4/row, `Medium` 3/row, `Large` 2/row), Home shelf toggles, Custom Brand rows, Latency filter (`Any`, `≤800ms`, `≤400ms`, `≤200ms`).
-3. **Player & Remote**: Step 2–4 Down-button modes, **Step 2–4 Left / Right mode** (`Auto-load on Left / Right` vs `Move highlight, OK to load`), **Dual-Screen split ratio** (`50%–90%` active via `-5%`, `-1%`, `+1%`, `+5%`, `Reset 70/30`), **Remote hints** (`Show`/`Hide`, default `On · 45%`, opacity chips `25%`/`50%`/`75%`/`100%`), overlay timeout (`5s–60s`), auto-skip delay (`Off`, `1s–10s`), `Skip now` / `Stay here` button toggles.
+3. **Player & Remote**: Step 2–4 Down-button modes, **Step 2–4 Left / Right mode** (`Auto-load on Left / Right` vs `Move highlight, OK to load`), **Buffer & Network** (`Fast`, `Balanced`, `Smooth`, or `Custom` start `800..4000ms` + max `8..40s`, plus `Auto-expand on stalls`), **Server wait timeout** (`1s–10s`), **Auto audio leveling** (`On`/`Off`, default `On`), **Dual-Screen split ratio** (`50%–90%` active via `-5%`, `-1%`, `+1%`, `+5%`, `Reset 70/30`), **Remote hints** (`Show`/`Hide`, default `On · 45%`, opacity chips `25%`/`50%`/`75%`/`100%`), overlay timeout (`5s–60s`), auto-skip delay (`Off`, `1s–10s`), `Skip now` / `Stay here` button toggles.
 4. **Profile & Data**: Scan schedule (`First time`, `On launch`, `Every N days 1–365`), Profile 2 manager (name, PIN lock, auto-delete timer, delete), **In-App Backup & Restore** (`iptv-data-backup.json` save location, Main & Profile 2 counts, `Export Data`, `Choose Folder`, `Restore Backup`), **App Updates** (`AppUpdatesCard` / `TvAppUpdatesCard`), Refresh EPG, Reset Default 3 Playlists, **Crash Code & Diagnostics** (`HEALTHY` / `[CODE]` badge + `CrashReportDialog` viewer), About/Developer credit.

@@ -1,4 +1,4 @@
-import type { ChannelEpgSnapshot, EpgMap, IptvChannel, IptvPlaylist } from '../types/iptv';
+import type { ChannelEpgSnapshot, ChannelServer, EpgMap, IptvChannel, IptvPlaylist } from '../types/iptv';
 
 export const DEFAULT_PLAYLISTS: IptvPlaylist[] = [
   {
@@ -295,10 +295,49 @@ function channelQualityScore(ch: IptvChannel, favSet: Set<string>): number {
   return score;
 }
 
+export function buildRunningChannelServers(candidates: ChannelServer[]): ChannelServer[] {
+  const byNormUrl = new Map<string, ChannelServer>();
+  for (const srv of candidates) {
+    if (srv.status !== 'working') continue;
+    const norm = normalizeStreamUrl(srv.streamUrl);
+    if (!norm) continue;
+    const existing = byNormUrl.get(norm);
+    if (!existing) {
+      byNormUrl.set(norm, srv);
+    } else {
+      const srvLat = srv.latencyMs ?? Number.MAX_SAFE_INTEGER;
+      const exLat = existing.latencyMs ?? Number.MAX_SAFE_INTEGER;
+      if (srvLat < exLat) byNormUrl.set(norm, srv);
+    }
+  }
+  return Array.from(byNormUrl.values())
+    .sort((a, b) => (a.latencyMs ?? Number.MAX_SAFE_INTEGER) - (b.latencyMs ?? Number.MAX_SAFE_INTEGER))
+    .slice(0, 5);
+}
+
+export function getChannelServers(ch: IptvChannel): ChannelServer[] {
+  const explicit = Array.isArray(ch.servers) && ch.servers.length > 0
+    ? buildRunningChannelServers(ch.servers)
+    : [];
+  if (explicit.length > 0) return explicit;
+  return [
+    {
+      streamUrl: ch.streamUrl,
+      playlistId: ch.playlistId,
+      playlistName: ch.playlistName,
+      httpReferrer: ch.httpReferrer,
+      userAgent: ch.userAgent,
+      status: ch.status,
+      latencyMs: ch.latencyMs,
+    },
+  ];
+}
+
 /**
  * Removes duplicate channels across playlists (same stream URL or same normalized name).
- * Keeps the fastest working copy, preferring copies with logos, EPG IDs, and favorites.
- * Favorited channels are always preserved even when offline or unreachable.
+ * Identical URLs merge strictly as duplicates; distinct WORKING URLs sharing the same
+ * channel name combine into up to 5 running servers ordered fastest-first.
+ * Non-running servers never count as extra servers. Favorited channels are preserved.
  */
 export function dedupeChannels(
   list: IptvChannel[],
@@ -344,18 +383,44 @@ export function dedupeChannels(
   }
 
   // Pass 2: same normalized channel name (only collapsing if the stem is descriptive)
-  // Never replace or drop a favorited channel with a non-favorited copy.
+  // Collect distinct WORKING servers per stem; never count non-running or duplicate URLs.
   const byStem = new Map<string, IptvChannel>();
   const out: IptvChannel[] = [];
   const outIdxByStem = new Map<string, number>();
+  const serversByStem = new Map<string, ChannelServer[]>();
+
+  const collectChannelServers = (ch: IptvChannel, bucket: ChannelServer[]) => {
+    bucket.push({
+      streamUrl: ch.streamUrl,
+      playlistId: ch.playlistId,
+      playlistName: ch.playlistName,
+      httpReferrer: ch.httpReferrer,
+      userAgent: ch.userAgent,
+      status: ch.status,
+      latencyMs: ch.latencyMs,
+    });
+    if (Array.isArray(ch.servers)) {
+      for (const srv of ch.servers) bucket.push(srv);
+    }
+  };
 
   for (const urlKey of urlOrder) {
     const ch = byUrl.get(urlKey)!;
     const stem = normalizeChannelStem(ch.name);
     if (stem.length < 3) {
-      out.push(ch);
+      const bucket: ChannelServer[] = [];
+      collectChannelServers(ch, bucket);
+      const running = buildRunningChannelServers(bucket);
+      out.push(running.length > 0 ? { ...ch, servers: running } : { ...ch, servers: undefined });
       continue;
     }
+    let bucket = serversByStem.get(stem);
+    if (!bucket) {
+      bucket = [];
+      serversByStem.set(stem, bucket);
+    }
+    collectChannelServers(ch, bucket);
+
     const existing = byStem.get(stem);
     if (!existing) {
       byStem.set(stem, ch);
@@ -369,17 +434,47 @@ export function dedupeChannels(
       // Keep both distinct favorited entries so neither favorite disappears
       out.push(ch);
     } else if (chFav && !exFav) {
-      // Keep the favorited channel (preserving its ID & URL)
-      byStem.set(stem, ch);
+      const upgraded = mergeFavoriteMetadata(ch, existing);
+      byStem.set(stem, upgraded);
       const idx = outIdxByStem.get(stem);
-      if (idx !== undefined) out[idx] = ch;
+      if (idx !== undefined) out[idx] = upgraded;
     } else if (exFav && !chFav) {
-      // Keep the existing favorited channel untouched even if it is offline
-      continue;
+      const upgraded = mergeFavoriteMetadata(existing, ch);
+      byStem.set(stem, upgraded);
+      const idx = outIdxByStem.get(stem);
+      if (idx !== undefined) out[idx] = upgraded;
     } else if (channelQualityScore(ch, favSet) > channelQualityScore(existing, favSet)) {
       byStem.set(stem, ch);
       const idx = outIdxByStem.get(stem);
       if (idx !== undefined) out[idx] = ch;
+    }
+  }
+
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    const stem = normalizeChannelStem(ch.name);
+    const bucket = serversByStem.get(stem);
+    if (!bucket) continue;
+    const running = buildRunningChannelServers(bucket);
+    if (running.length > 0) {
+      const primary = running[0];
+      if (favSet.has(ch.id)) {
+        out[i] = { ...ch, servers: running };
+      } else {
+        out[i] = {
+          ...ch,
+          streamUrl: primary.streamUrl,
+          playlistId: primary.playlistId,
+          playlistName: primary.playlistName,
+          httpReferrer: primary.httpReferrer,
+          userAgent: primary.userAgent,
+          status: 'working',
+          latencyMs: primary.latencyMs ?? ch.latencyMs,
+          servers: running,
+        };
+      }
+    } else if (ch.servers && ch.servers.length > 0) {
+      out[i] = { ...ch, servers: undefined };
     }
   }
 

@@ -1010,6 +1010,210 @@ export function SettingsView({
             </div>
           </section>
 
+          {/* Playback Buffering & Network */}
+          <section className="space-y-3 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
+                  Playback Buffering &amp; Network
+                </h2>
+                <p className="mt-0.5 text-xs text-[#b4b4be]">
+                  Quick presets or manual second pickers up to 40s for weak streams. Applies across all single-screen channels.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-[#ffb4b8] tabular-nums">
+                {(store.bufferStartMs / 1000).toFixed(1)}s start · {store.bufferMaxSec}s max
+              </span>
+            </div>
+
+            <div className="space-y-3 border-t border-white/6 pt-3">
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[#b4b4be]">Buffer preset</p>
+                <div className="flex flex-wrap gap-2">
+                  <TvActionButton
+                    label="Fast (1.0s / 12s)"
+                    primary={store.bufferProfile === 'fast'}
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('fast');
+                      store.setBufferStartMs(1000);
+                      store.setBufferMaxSec(12);
+                    }}
+                  />
+                  <TvActionButton
+                    label="Balanced (1.2s / 18s)"
+                    primary={store.bufferProfile === 'balanced'}
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('balanced');
+                      store.setBufferStartMs(1200);
+                      store.setBufferMaxSec(18);
+                    }}
+                  />
+                  <TvActionButton
+                    label="Smooth (2.5s / 28s)"
+                    primary={store.bufferProfile === 'smooth'}
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('smooth');
+                      store.setBufferStartMs(2500);
+                      store.setBufferMaxSec(28);
+                    }}
+                  />
+                  <TvActionButton
+                    label="Custom"
+                    primary={store.bufferProfile === 'custom'}
+                    compact
+                    onClick={() => store.setBufferProfile('custom')}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/6 pt-2.5">
+                <div>
+                  <p className="text-xs font-semibold text-[#f5f5f7]">Start Delay (0.8s – 4.0s)</p>
+                  <p className="text-[11px] text-[#9e9eaa]">
+                    How much video preloads before playback starts.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <TvActionButton
+                    label="-0.2s"
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('custom');
+                      store.setBufferStartMs(Math.max(800, store.bufferStartMs - 200));
+                    }}
+                  />
+                  <span className="min-w-[44px] text-center text-xs font-bold text-white tabular-nums">
+                    {(store.bufferStartMs / 1000).toFixed(1)}s
+                  </span>
+                  <TvActionButton
+                    label="+0.2s"
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('custom');
+                      store.setBufferStartMs(Math.min(4000, store.bufferStartMs + 200));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/6 pt-2.5">
+                <div>
+                  <p className="text-xs font-semibold text-[#f5f5f7]">Max Buffer (8s – 40s)</p>
+                  <p className="text-[11px] text-[#9e9eaa]">
+                    Total buffered ahead in seconds during unstable network.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <TvActionButton
+                    label="-2s"
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('custom');
+                      store.setBufferMaxSec(Math.max(8, store.bufferMaxSec - 2));
+                    }}
+                  />
+                  <span className="min-w-[44px] text-center text-xs font-bold text-white tabular-nums">
+                    {store.bufferMaxSec}s
+                  </span>
+                  <TvActionButton
+                    label="+2s"
+                    compact
+                    onClick={() => {
+                      store.setBufferProfile('custom');
+                      store.setBufferMaxSec(Math.min(40, store.bufferMaxSec + 2));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-white/6 pt-2.5">
+                <TvActionButton
+                  label={`Auto-expand on stalls: ${store.autoBufferBoost ? 'ON' : 'OFF'}`}
+                  primary={store.autoBufferBoost}
+                  compact
+                  onClick={() => store.setAutoBufferBoost((v) => !v)}
+                />
+              </div>
+
+              <div className="space-y-1.5 border-t border-white/6 pt-2.5">
+                <p className="text-xs font-semibold text-[#b4b4be]">
+                  Server wait timeout ·{' '}
+                  <span className="text-white tabular-nums">{store.serverTimeoutSeconds}s</span>{' '}
+                  before switching to backup server
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((sec) => (
+                    <TvActionButton
+                      key={sec}
+                      label={`${sec}s`}
+                      primary={store.serverTimeoutSeconds === sec}
+                      compact
+                      onClick={() => store.setServerTimeoutSeconds(sec)}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 border-t border-white/6 pt-2.5">
+                <p className="text-xs font-semibold text-[#b4b4be]">Default Video Resolution</p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { value: 'auto', label: 'Auto (Smart 720p→1080p)' },
+                      { value: '480', label: '480p' },
+                      { value: '720', label: '720p' },
+                      { value: '1080', label: '1080p' },
+                    ] as const
+                  ).map((opt) => (
+                    <TvActionButton
+                      key={opt.value}
+                      label={opt.label}
+                      primary={store.playbackResolutionMode === opt.value}
+                      compact
+                      onClick={() => store.setPlaybackResolutionMode(opt.value)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Auto Audio Leveling */}
+          <section className="space-y-3 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#f5f5f7]">Auto Audio Leveling</h2>
+                <p className="mt-0.5 text-xs text-[#b4b4be]">
+                  Balances loudness differences between channels automatically so quiet dialogue stays clear without sudden volume spikes.
+                </p>
+              </div>
+              <span
+                className={`text-xs font-semibold ${
+                  store.autoAudioLeveling ? 'text-[#4ade80]' : 'text-[#9e9eaa]'
+                }`}
+              >
+                {store.autoAudioLeveling ? 'On (Balanced)' : 'Off'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 border-t border-white/6 pt-3">
+              <TvActionButton
+                label="On (Balanced TV Leveling)"
+                primary={store.autoAudioLeveling}
+                compact
+                onClick={() => store.setAutoAudioLeveling(true)}
+              />
+              <TvActionButton
+                label="Off"
+                primary={!store.autoAudioLeveling}
+                compact
+                onClick={() => store.setAutoAudioLeveling(false)}
+              />
+            </div>
+          </section>
+
           {/* Stream Error Auto-Skip */}
           <section className="space-y-3 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
             <div>

@@ -58,6 +58,13 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
     var dualViewSplitPct by mutableIntStateOf(70)
     var showRemoteHints by mutableStateOf(true)
     var remoteHintsOpacity by mutableIntStateOf(45)
+    var playbackResolutionMode by mutableStateOf("auto")
+    var bufferProfile by mutableStateOf("balanced")
+    var bufferStartMs by mutableIntStateOf(1200)
+    var bufferMaxSec by mutableIntStateOf(18)
+    var autoBufferBoost by mutableStateOf(true)
+    var serverTimeoutSeconds by mutableIntStateOf(4)
+    var autoAudioLeveling by mutableStateOf(true)
     var showHomeFavorites by mutableStateOf(true)
     var showHomeFrequent by mutableStateOf(true)
     var showHomeRecent by mutableStateOf(true)
@@ -141,6 +148,13 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         dualViewSplitPct = dualViewSplitPct,
         showRemoteHints = showRemoteHints,
         remoteHintsOpacity = remoteHintsOpacity,
+        playbackResolutionMode = playbackResolutionMode,
+        bufferProfile = bufferProfile,
+        bufferStartMs = bufferStartMs,
+        bufferMaxSec = bufferMaxSec,
+        autoBufferBoost = autoBufferBoost,
+        serverTimeoutSeconds = serverTimeoutSeconds,
+        autoAudioLeveling = autoAudioLeveling,
         showHomeFavorites = showHomeFavorites,
         showHomeFrequent = showHomeFrequent,
         showHomeRecent = showHomeRecent,
@@ -195,6 +209,13 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         dualViewSplitPct = n.dualViewSplitPct
         showRemoteHints = n.showRemoteHints
         remoteHintsOpacity = n.remoteHintsOpacity
+        playbackResolutionMode = n.playbackResolutionMode
+        bufferProfile = n.bufferProfile
+        bufferStartMs = n.bufferStartMs
+        bufferMaxSec = n.bufferMaxSec
+        autoBufferBoost = n.autoBufferBoost
+        serverTimeoutSeconds = n.serverTimeoutSeconds
+        autoAudioLeveling = n.autoAudioLeveling
         showHomeFavorites = n.showHomeFavorites
         showHomeFrequent = n.showHomeFrequent
         showHomeRecent = n.showHomeRecent

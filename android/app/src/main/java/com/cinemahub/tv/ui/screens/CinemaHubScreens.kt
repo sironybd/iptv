@@ -646,6 +646,17 @@ private fun CinemaHubPlayerRoute(
         dualViewSplitPct = state.dualViewSplitPct,
         showRemoteHints = state.showRemoteHints,
         remoteHintsOpacity = state.remoteHintsOpacity,
+        playbackResolutionMode = state.playbackResolutionMode,
+        onSelectPlaybackResolutionMode = { mode ->
+            val clean = if (mode in setOf("auto", "480", "720", "1080")) mode else "auto"
+            state.playbackResolutionMode = clean
+            scope.launch { prefsRepo.savePlaybackResolutionMode(clean) }
+        },
+        bufferStartMs = state.bufferStartMs,
+        bufferMaxSec = state.bufferMaxSec,
+        autoBufferBoost = state.autoBufferBoost,
+        serverTimeoutSeconds = state.serverTimeoutSeconds,
+        autoAudioLeveling = state.autoAudioLeveling,
         errorSkipSeconds = state.errorSkipSeconds,
         showSkipNowButton = state.showSkipNowButton,
         showStayHereButton = state.showStayHereButton,
@@ -1060,6 +1071,13 @@ private fun CinemaHubSettingsRoute(
         dualViewSplitPct = state.dualViewSplitPct,
         showRemoteHints = state.showRemoteHints,
         remoteHintsOpacity = state.remoteHintsOpacity,
+        playbackResolutionMode = state.playbackResolutionMode,
+        bufferProfile = state.bufferProfile,
+        bufferStartMs = state.bufferStartMs,
+        bufferMaxSec = state.bufferMaxSec,
+        autoBufferBoost = state.autoBufferBoost,
+        serverTimeoutSeconds = state.serverTimeoutSeconds,
+        autoAudioLeveling = state.autoAudioLeveling,
         showHomeFavorites = state.showHomeFavorites,
         showHomeFrequent = state.showHomeFrequent,
         showHomeRecent = state.showHomeRecent,
@@ -1146,6 +1164,39 @@ private fun CinemaHubSettingsRoute(
             val clean = opacity.coerceIn(10, 100)
             state.remoteHintsOpacity = clean
             scope.launch { prefsRepo.saveRemoteHintsOpacity(clean) }
+        },
+        onSelectPlaybackResolutionMode = { mode ->
+            val clean = if (mode in setOf("auto", "480", "720", "1080")) mode else "auto"
+            state.playbackResolutionMode = clean
+            scope.launch { prefsRepo.savePlaybackResolutionMode(clean) }
+        },
+        onSelectBufferProfile = { profile ->
+            val clean = if (profile in setOf("fast", "balanced", "smooth", "custom")) profile else "balanced"
+            state.bufferProfile = clean
+            scope.launch { prefsRepo.saveBufferProfile(clean) }
+        },
+        onSetBufferStartMs = { ms ->
+            val clean = ms.coerceIn(800, 4000)
+            state.bufferStartMs = clean
+            scope.launch { prefsRepo.saveBufferStartMs(clean) }
+        },
+        onSetBufferMaxSec = { sec ->
+            val clean = sec.coerceIn(8, 40)
+            state.bufferMaxSec = clean
+            scope.launch { prefsRepo.saveBufferMaxSec(clean) }
+        },
+        onSetAutoBufferBoost = { enabled ->
+            state.autoBufferBoost = enabled
+            scope.launch { prefsRepo.saveAutoBufferBoost(enabled) }
+        },
+        onSelectServerTimeoutSeconds = { sec ->
+            val clean = sec.coerceIn(1, 10)
+            state.serverTimeoutSeconds = clean
+            scope.launch { prefsRepo.saveServerTimeoutSeconds(clean) }
+        },
+        onSetAutoAudioLeveling = { enabled ->
+            state.autoAudioLeveling = enabled
+            scope.launch { prefsRepo.saveAutoAudioLeveling(enabled) }
         },
         onToggleHomeFavorites = {
             val next = !state.showHomeFavorites

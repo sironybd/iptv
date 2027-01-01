@@ -74,6 +74,7 @@ internal fun startChannelScan(
         var updatedPls = sourcePls
         val targetIds = targets.mapTo(HashSet()) { it.id }
         var merged: List<IptvChannel>
+        var urlUniquePool: List<IptvChannel>
         val probePoolIds: Set<String>
 
         if (!continueUntestedOnly) {
@@ -122,8 +123,12 @@ internal fun startChannelScan(
                     presentIds.add(favId)
                 }
             }
+            val urlSeen = HashSet<String>()
+            urlUniquePool = (baseMerged + preservedFavs).filter { ch ->
+                urlSeen.add(CatalogData.normalizeStreamUrl(ch.streamUrl))
+            }
             merged = withContext(Dispatchers.Default) {
-                CatalogData.dedupeChannels(baseMerged + preservedFavs, activeFavs).first
+                CatalogData.dedupeChannels(urlUniquePool, activeFavs).first
             }
             target.channels = merged
             target.playlists = recomputePlaylistCounts(updatedPls, merged)
@@ -132,11 +137,12 @@ internal fun startChannelScan(
             fetchEpgForScope(state, scope, serverClient, targetScope, updatedPls)
             probePoolIds = replacedIds
         } else {
+            urlUniquePool = existingChs
             merged = existingChs
             probePoolIds = targetIds
         }
 
-        val rawCandidates = merged.filter { ch ->
+        val rawCandidates = urlUniquePool.filter { ch ->
             probePoolIds.contains(ch.playlistId) && (!continueUntestedOnly || ch.status == ChannelStatus.UNTESTED)
         }
         val prioritizedCandidates = rawCandidates.sortedByDescending { ch ->
@@ -195,9 +201,9 @@ internal fun startChannelScan(
                     lastEmitChecked = checked
                     lastEmitAt = now
                     val resultsSnap = HashMap(results)
-                    val baseList = merged
+                    val baseList = urlUniquePool
                     val curPls = withContext(Dispatchers.Main) { target.playlists }
-                    val (deduped, removed, updatedPlsNext) = withContext(Dispatchers.Default) {
+                    val (updatedPool, deduped, remAndPls) = withContext(Dispatchers.Default) {
                         val updated = baseList.map { ch ->
                             val r = resultsSnap[ch.streamUrl]
                             if (r != null) ch.copy(
@@ -208,9 +214,11 @@ internal fun startChannelScan(
                             ) else ch
                         }
                         val (u, rem) = CatalogData.dedupeChannels(updated, activeFavs)
-                        Triple(u, rem, recomputePlaylistCounts(curPls, u))
+                        Triple(updated, u, rem to recomputePlaylistCounts(curPls, u))
                     }
+                    urlUniquePool = updatedPool
                     merged = deduped
+                    val (removed, updatedPlsNext) = remAndPls
                     val label = buildString {
                         append("Checking streams… $workingFound working")
                         if (remainingAfterBatch > 0) append(" · $remainingAfterBatch queued")
@@ -543,6 +551,13 @@ internal suspend fun runProgressiveAppBoot(
     state.dualViewSplitPct = boot.dualViewSplitPct
     state.showRemoteHints = boot.showRemoteHints
     state.remoteHintsOpacity = boot.remoteHintsOpacity
+    state.playbackResolutionMode = boot.playbackResolutionMode
+    state.bufferProfile = boot.bufferProfile
+    state.bufferStartMs = boot.bufferStartMs
+    state.bufferMaxSec = boot.bufferMaxSec
+    state.autoBufferBoost = boot.autoBufferBoost
+    state.serverTimeoutSeconds = boot.serverTimeoutSeconds
+    state.autoAudioLeveling = boot.autoAudioLeveling
     state.showHomeFavorites = boot.showHomeFavorites
     state.showHomeFrequent = boot.showHomeFrequent
     state.showHomeRecent = boot.showHomeRecent

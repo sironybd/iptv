@@ -1,6 +1,9 @@
 package com.cinemahub.tv.ui.screens
 
 import android.content.Context
+import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -41,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +88,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
@@ -91,6 +96,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.cinemahub.tv.data.CatalogData
+import com.cinemahub.tv.data.ChannelServer
 import com.cinemahub.tv.data.CrashDiagnostics
 import com.cinemahub.tv.data.EpgProgram
 import com.cinemahub.tv.data.EpgSnapshot
@@ -251,6 +257,123 @@ private class ChannelAudioDelayProcessor : BaseAudioProcessor() {
     }
 }
 
+private class AudioLevelerController {
+    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var attachedEnabled: Boolean = false
+    private var dynamicsProcessing: DynamicsProcessing? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    fun update(audioSessionId: Int, enabled: Boolean) {
+        if (!enabled || audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) {
+            release()
+            return
+        }
+        if (attachedSessionId == audioSessionId && attachedEnabled && (dynamicsProcessing != null || loudnessEnhancer != null)) {
+            runCatching { dynamicsProcessing?.enabled = true }
+            runCatching { loudnessEnhancer?.enabled = true }
+            return
+        }
+        release()
+        attachedSessionId = audioSessionId
+        attachedEnabled = true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val dpResult = runCatching {
+                val cfg = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false,
+                    0,
+                    true,
+                    1,
+                    false,
+                    0,
+                    true
+                )
+                    .setInputGainAllChannelsTo(1.5f)
+                    .setMbcAllChannelsTo(
+                        DynamicsProcessing.Mbc(true, true, 1).apply {
+                            setBand(
+                                0,
+                                DynamicsProcessing.MbcBand(
+                                    true,
+                                    20_000f,
+                                    8f,
+                                    140f,
+                                    3.2f,
+                                    -22f,
+                                    8f,
+                                    -65f,
+                                    1.0f,
+                                    2.5f,
+                                    2.5f
+                                )
+                            )
+                        }
+                    )
+                    .setLimiterAllChannelsTo(
+                        DynamicsProcessing.Limiter(true, true, 0, 2f, 80f, 10f, -1.0f, 0f)
+                    )
+                    .build()
+                DynamicsProcessing(0, audioSessionId, cfg).apply { this.enabled = true }
+            }.getOrNull()
+            if (dpResult != null) {
+                dynamicsProcessing = dpResult
+                return
+            }
+        }
+
+        loudnessEnhancer = runCatching {
+            LoudnessEnhancer(audioSessionId).apply {
+                setTargetGain(450)
+                this.enabled = true
+            }
+        }.getOrNull()
+    }
+
+    fun release() {
+        runCatching {
+            dynamicsProcessing?.enabled = false
+            dynamicsProcessing?.release()
+        }
+        dynamicsProcessing = null
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+        attachedEnabled = false
+    }
+}
+
+private fun resolutionDimensionsFor(cap: String): Pair<Int, Int> = when (cap) {
+    "480" -> 854 to 480
+    "720" -> 1280 to 720
+    else -> 1920 to 1080
+}
+
+private fun formatResolutionChipLabel(mode: String): String = when (mode) {
+    "480" -> "480p"
+    "720" -> "720p"
+    "1080" -> "1080p"
+    else -> "Auto"
+}
+
+@OptIn(UnstableApi::class)
+private fun applyResolutionCapToPlayer(player: ExoPlayer?, cap: String) {
+    if (player == null) return
+    val (maxW, maxH) = resolutionDimensionsFor(cap)
+    runCatching {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setMaxVideoSize(maxW, maxH)
+            .setExceedVideoConstraintsIfNecessary(true)
+            .setForceHighestSupportedBitrate(false)
+            .build()
+    }
+}
+
 private class PlayerHolder {
     var active: ExoPlayer? = null
     var activeAudioDelay: ChannelAudioDelayProcessor? = null
@@ -321,6 +444,13 @@ fun IptvPlayerScreen(
     dualViewSplitPct: Int = 70,
     showRemoteHints: Boolean = true,
     remoteHintsOpacity: Int = 45,
+    playbackResolutionMode: String = "auto",
+    onSelectPlaybackResolutionMode: (String) -> Unit = {},
+    bufferStartMs: Int = 1200,
+    bufferMaxSec: Int = 18,
+    autoBufferBoost: Boolean = true,
+    serverTimeoutSeconds: Int = 4,
+    autoAudioLeveling: Boolean = true,
     errorSkipSeconds: Int = 3,
     showSkipNowButton: Boolean = true,
     showStayHereButton: Boolean = true,
@@ -341,6 +471,16 @@ fun IptvPlayerScreen(
     var downStep by remember { mutableIntStateOf(0) } // 0=hidden, 1=menu, 2..4=configured strips
     var browseStripIdx by remember { mutableIntStateOf(0) }
     var syncPanelOpen by remember { mutableStateOf(false) }
+    var resPanelOpen by remember { mutableStateOf(false) }
+    var serverPanelOpen by remember { mutableStateOf(false) }
+    var activeServerIdx by remember(initialChannel.id) { mutableIntStateOf(0) }
+    var pendingServerIdx by remember { mutableIntStateOf(0) }
+    var activeStreamAttemptNonce by remember { mutableIntStateOf(0) }
+    var hasReachedReadyForStream by remember { mutableStateOf(false) }
+    var stallTimestampsMs by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var boostedBufferActive by remember { mutableStateOf(false) }
+    var autoPromoted1080 by remember { mutableStateOf(false) }
+    var autoCooldownUntilMs by remember { mutableLongStateOf(0L) }
     var multiViewMode by remember { mutableIntStateOf(1) } // 1 or 2
     var multiViewSlots by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var focusedSlot by remember { mutableIntStateOf(0) }
@@ -356,6 +496,9 @@ fun IptvPlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var pendingChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var zapTargetChannel by remember { mutableStateOf<IptvChannel?>(null) }
+    var lastZapAnchorId by remember(initialChannel.id) { mutableStateOf<String?>(null) }
+    var lastZapAnchorAtMs by remember(initialChannel.id) { mutableLongStateOf(0L) }
+    val failedSweepIds = remember(initialChannel.id) { LinkedHashSet<String>() }
     var playerError by remember { mutableStateOf<String?>(null) }
     var errorSkipCountdown by remember { mutableStateOf<Int?>(null) }
     var autoSkipCancelled by remember { mutableStateOf(false) }
@@ -369,6 +512,8 @@ fun IptvPlayerScreen(
     val rootFocus = remember { FocusRequester() }
     val firstControlFocus = remember { FocusRequester() }
     val syncAutoFocus = remember { FocusRequester() }
+    val resPanelFocus = remember { FocusRequester() }
+    val serverPanelFocus = remember { FocusRequester() }
     val errorRetryFocus = remember { FocusRequester() }
     var rootLostFocusTick by remember { mutableIntStateOf(0) }
     val stripRowState = rememberLazyListState()
@@ -380,41 +525,102 @@ fun IptvPlayerScreen(
     val isFav = favoriteIds.contains(currentChannel.id)
     val currentSyncMs = (syncOffsets[currentChannel.id] ?: 0).coerceIn(-2000, 2000)
 
+    val safePlaybackResMode = if (playbackResolutionMode in setOf("auto", "480", "720", "1080")) {
+        playbackResolutionMode
+    } else "auto"
+    val effectiveResolutionCap = when (safePlaybackResMode) {
+        "480", "720", "1080" -> safePlaybackResMode
+        else -> if (autoPromoted1080) "1080" else "720"
+    }
+    val currentAutoAudioLeveling by rememberUpdatedState(autoAudioLeveling)
+    val currentServerTimeoutSec by rememberUpdatedState(serverTimeoutSeconds.coerceIn(1, 10))
+    val currentBufferStartMs by rememberUpdatedState(bufferStartMs.coerceIn(800, 4000))
+    val currentBufferMaxSec by rememberUpdatedState(bufferMaxSec.coerceIn(8, 40))
+    val currentAutoBufferBoost by rememberUpdatedState(autoBufferBoost)
+    val currentEffectiveResCap by rememberUpdatedState(effectiveResolutionCap)
+
+    fun serversFor(channel: IptvChannel): List<ChannelServer> {
+        val list = channel.resolvedServers().filter { it.streamUrl.isNotBlank() }.take(5)
+        if (list.isNotEmpty()) return list
+        return listOf(
+            ChannelServer(
+                streamUrl = channel.streamUrl,
+                playlistId = channel.playlistId,
+                playlistName = channel.playlistName,
+                httpReferrer = channel.httpReferrer,
+                userAgent = channel.userAgent,
+                status = channel.status,
+                latencyMs = channel.latencyMs
+            )
+        )
+    }
+
     fun showSyncToast(msg: String) {
         syncStatusMsg = msg
         syncStatusTick++
     }
 
+    fun resolveZapAnchorId(): String {
+        val activePending = zapTargetChannel?.id ?: pendingChannel?.id
+        if (activePending != null) return activePending
+        val remembered = lastZapAnchorId
+        if (remembered != null && (System.currentTimeMillis() - lastZapAnchorAtMs) <= 10_000L) {
+            return remembered
+        }
+        return currentChannel.id
+    }
+
+    fun rememberZapAnchor(channelId: String) {
+        lastZapAnchorId = channelId
+        lastZapAnchorAtMs = System.currentTimeMillis()
+    }
+
     val playerHolder = remember { PlayerHolder() }
+    val audioLeveler = remember { AudioLevelerController() }
 
     fun createExoPlayer(
         audioDelayProcessor: ChannelAudioDelayProcessor?,
         isStandby: Boolean = false
     ): ExoPlayer? {
         val created = runCatching {
+            val applyBoost = boostedBufferActive && currentAutoBufferBoost
+            val effStartMs = if (applyBoost) maxOf(currentBufferStartMs, 3_000) else currentBufferStartMs
+            val effMaxSec = if (applyBoost) minOf(40, maxOf(currentBufferMaxSec + 10, 28)) else currentBufferMaxSec
+            val effMaxMs = effMaxSec * 1000
+            val effMinMs = (effMaxMs / 3).coerceIn(3_000, 12_000).coerceAtMost(effMaxMs)
+            val effRebufferMs = maxOf(effStartMs + 1_800, 3_500).coerceAtMost(effMaxMs)
+
             val loadControl = if (isStandby) {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        2_000,   // minBufferMs (fast ready for seamless swap)
-                        6_000,   // maxBufferMs (lean RAM footprint on 2 GB TV boxes)
-                        1_000,   // bufferForPlaybackMs
-                        1_800    // bufferForPlaybackAfterRebufferMs
+                        2_000,        // fast standby ready
+                        effMaxMs,     // grows cleanly after swapping to active without rebuild
+                        1_000,
+                        effRebufferMs
                     )
-                    .setTargetBufferBytes(4 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        6_000,   // minBufferMs (light 6s ahead cushion)
-                        18_000,  // maxBufferMs (18s max, safe for 2 GB RAM TV boxes)
-                        1_200,   // bufferForPlaybackMs (fast initial start when smooth)
-                        4_000    // bufferForPlaybackAfterRebufferMs (extra 4s cushion after a stall)
+                        effMinMs,
+                        effMaxMs,
+                        effStartMs,
+                        effRebufferMs
                     )
-                    .setTargetBufferBytes(14 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
+
+            val (capW, capH) = resolutionDimensionsFor(currentEffectiveResCap)
+            val trackSelector = DefaultTrackSelector(context).apply {
+                parameters = buildUponParameters()
+                    .setMaxVideoSize(capW, capH)
+                    .setExceedVideoConstraintsIfNecessary(true)
+                    .setForceHighestSupportedBitrate(false)
+                    .build()
+            }
+
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -446,13 +652,16 @@ fun IptvPlayerScreen(
             }
 
             ExoPlayer.Builder(context, renderersFactory)
+                .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 // Standby MUST NOT steal audio focus while preloading behind the active live channel
                 .setAudioAttributes(audioAttributes, !isStandby)
                 .setHandleAudioBecomingNoisy(!isStandby)
                 .build()
         }.recoverCatching {
-            ExoPlayer.Builder(context).build()
+            ExoPlayer.Builder(context).build().also {
+                applyResolutionCapToPlayer(it, currentEffectiveResCap)
+            }
         }.getOrNull()
         if (created != null) {
             playerHolder.playerAudioDelayMap[created] = audioDelayProcessor
@@ -460,15 +669,15 @@ fun IptvPlayerScreen(
         return created
     }
 
-    fun buildMediaSource(channel: IptvChannel): MediaSource? = runCatching {
-        val cleanUrl = channel.streamUrl.trim()
+    fun buildMediaSource(channel: IptvChannel, server: ChannelServer? = null): MediaSource? = runCatching {
+        val cleanUrl = (server?.streamUrl ?: channel.streamUrl).trim()
         if (cleanUrl.isBlank()) return null
         val headers = HashMap<String, String>()
-        val cleanRef = channel.httpReferrer?.replace("\r", "")?.replace("\n", "")?.trim()
+        val cleanRef = (server?.httpReferrer ?: channel.httpReferrer)?.replace("\r", "")?.replace("\n", "")?.trim()
         if (!cleanRef.isNullOrBlank()) {
             headers["Referer"] = cleanRef
         }
-        val cleanUa = channel.userAgent?.replace("\r", "")?.replace("\n", "")?.trim()
+        val cleanUa = (server?.userAgent ?: channel.userAgent)?.replace("\r", "")?.replace("\n", "")?.trim()
             ?.takeIf { it.isNotBlank() } ?: "IPTV/2.2 (Android TV)"
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -508,14 +717,15 @@ fun IptvPlayerScreen(
         releasePlayerSafely(sb, sbListener)
         if (clearPendingUi) {
             pendingChannel = null
+            pendingServerIdx = 0
         }
     }
 
-    fun ensurePlayerForDelay(delayMs: Int): ExoPlayer? {
+    fun ensurePlayerForDelay(delayMs: Int, forceRecreate: Boolean = false): ExoPlayer? {
         val clamped = delayMs.coerceIn(0, 2000)
         val needsCustomSink = clamped > 0
         val existing = playerHolder.active
-        if (existing != null && playerHolder.activeUsesCustomAudioSink == needsCustomSink) {
+        if (!forceRecreate && existing != null && playerHolder.activeUsesCustomAudioSink == needsCustomSink) {
             playerHolder.activeAudioDelay?.setDelayMs(clamped)
             return existing
         }
@@ -838,6 +1048,8 @@ fun IptvPlayerScreen(
         }
     }
 
+    var activeFailHandler: ((String, Int) -> Unit)? = null
+
     fun playDirect(
         channel: IptvChannel,
         keepStep: Int = downStep,
@@ -845,12 +1057,32 @@ fun IptvPlayerScreen(
         updateTapeFromJump: Boolean = true,
         sourceMode: String = if (keepStep >= 2 && activeMode != "none") activeMode else lastSourceMode,
         sourceCategory: String = stripCategory,
-        deferParentNotify: Boolean = false
+        deferParentNotify: Boolean = false,
+        serverIdx: Int = 0,
+        forceRecreatePlayer: Boolean = false,
+        resetSweep: Boolean = true
     ) {
         zapDebounceJob?.cancel()
         zapDebounceJob = null
         zapTargetChannel = null
         cancelStandby(clearPendingUi = true)
+
+        if (resetSweep) {
+            failedSweepIds.clear()
+        }
+        val isSameChannel = channel.id == currentChannel.id
+        if (!isSameChannel) {
+            stallTimestampsMs = emptyList()
+            boostedBufferActive = false
+            autoPromoted1080 = false
+        }
+        val servers = serversFor(channel)
+        val safeServerIdx = serverIdx.coerceIn(0, (servers.size - 1).coerceAtLeast(0))
+        val chosenServer = servers.getOrNull(safeServerIdx)
+
+        activeServerIdx = safeServerIdx
+        hasReachedReadyForStream = false
+        activeStreamAttemptNonce++
         isBuffering = true
         applyChannelMetadata(
             channel,
@@ -862,7 +1094,7 @@ fun IptvPlayerScreen(
             deferParentNotify = deferParentNotify
         )
         val targetDelayMs = (syncOffsets[channel.id] ?: 0).coerceIn(0, 2000)
-        val player = ensurePlayerForDelay(targetDelayMs)
+        val player = ensurePlayerForDelay(targetDelayMs, forceRecreate = forceRecreatePlayer)
         if (player == null) {
             isBuffering = false
             playerError = "Could not initialize video player on this TV."
@@ -870,13 +1102,18 @@ fun IptvPlayerScreen(
             if (downStep == 0) downStep = 1
             return
         }
+        applyResolutionCapToPlayer(player, effectiveResolutionCap)
 
-        val source = buildMediaSource(channel)
+        val source = buildMediaSource(channel, chosenServer)
         if (source == null) {
-            isBuffering = false
-            playerError = "Stream link could not be opened."
-            autoSkipCancelled = false
-            if (downStep == 0) downStep = 1
+            val handler = activeFailHandler
+            if (handler != null) {
+                handler("Stream link could not be opened.", safeServerIdx)
+            } else {
+                isBuffering = false
+                playerError = "Stream link could not be opened."
+                autoSkipCancelled = false
+            }
             return
         }
 
@@ -891,19 +1128,22 @@ fun IptvPlayerScreen(
             player.playWhenReady = true
         }
         if (prepared.isFailure) {
-            isBuffering = false
-            playerError = "Stream could not be played."
-            autoSkipCancelled = false
-            if (downStep == 0) downStep = 1
+            val handler = activeFailHandler
+            if (handler != null) {
+                handler("Stream could not be played.", safeServerIdx)
+            } else {
+                isBuffering = false
+                playerError = "Stream could not be played."
+                autoSkipCancelled = false
+            }
         }
     }
 
     /**
-     * Load-first-then-switch seamless channel transition:
-     * Keeps the active channel playing live video & audio uninterrupted until the muted
-     * standby ExoPlayer finishes buffering and hits STATE_READY, then swaps atomically
-     * with zero black screen. Falls back cleanly to single-player switch only if the TV
-     * hardware refuses a second decoder instance.
+     * Load-first-then-switch seamless channel transition with server cascade:
+     * Keeps the active channel playing uninterrupted while preloading S1..S5 on the target channel,
+     * falling through to backup servers after serverTimeoutSeconds or error, and advancing cleanly
+     * to the next channel if all running servers on the target channel fail.
      */
     fun startSeamlessSwitch(
         channel: IptvChannel,
@@ -911,28 +1151,103 @@ fun IptvPlayerScreen(
         showToastIfHidden: Boolean,
         updateTapeFromJump: Boolean,
         sourceMode: String,
-        sourceCategory: String
+        sourceCategory: String,
+        serverIdx: Int = 0,
+        channelHopsRemaining: Int = (orderedByCategory.size - 1).coerceIn(1, 12),
+        visitedIds: Set<String> = emptySet()
     ) {
-        if (channel.id == currentChannel.id && playerError == null) {
+        val servers = serversFor(channel)
+        val safeServerIdx = serverIdx.coerceIn(0, (servers.size - 1).coerceAtLeast(0))
+        val chosenServer = servers.getOrNull(safeServerIdx)
+
+        if (channel.id == currentChannel.id && safeServerIdx == activeServerIdx && playerError == null) {
             cancelStandby(clearPendingUi = true)
             zapTargetChannel = null
             return
         }
         if (playerHolder.active == null || playerError != null) {
-            playDirect(channel, keepStep, showToastIfHidden, updateTapeFromJump, sourceMode, sourceCategory)
+            rememberZapAnchor(channel.id)
+            playDirect(channel, keepStep, showToastIfHidden, updateTapeFromJump, sourceMode, sourceCategory, serverIdx = safeServerIdx)
             return
         }
 
-        val source = buildMediaSource(channel)
-        if (source == null) {
-            pendingChannel = null
+        rememberZapAnchor(channel.id)
+
+        fun tryNextServerOrChannel(failureVerb: String) {
+            if (safeServerIdx + 1 < servers.size) {
+                val nextSrv = safeServerIdx + 1
+                if (channel.id == currentChannel.id) {
+                    showSyncToast("Server ${nextSrv + 1}/${servers.size}…")
+                }
+                startSeamlessSwitch(
+                    channel = channel,
+                    keepStep = keepStep,
+                    showToastIfHidden = showToastIfHidden,
+                    updateTapeFromJump = updateTapeFromJump,
+                    sourceMode = sourceMode,
+                    sourceCategory = sourceCategory,
+                    serverIdx = nextSrv,
+                    channelHopsRemaining = channelHopsRemaining,
+                    visitedIds = visitedIds
+                )
+                return
+            }
+            val nextVisited = visitedIds + channel.id
+            if (channelHopsRemaining > 0 && channel.id != currentChannel.id) {
+                var probeChannel = channel
+                var probeCategory = sourceCategory
+                var chosenInfo: Triple<IptvChannel, String, Boolean>? = null
+                val maxWalk = orderedByCategory.size.coerceAtLeast(1)
+                for (stepAttempt in 0 until maxWalk) {
+                    val info = getNextInMode(probeChannel, lastSwitchDir, sourceMode, probeCategory) ?: break
+                    val candidate = info.first
+                    if (candidate.id == probeChannel.id) break
+                    if (candidate.id != currentChannel.id && !nextVisited.contains(candidate.id)) {
+                        chosenInfo = info
+                        break
+                    }
+                    probeChannel = candidate
+                    probeCategory = info.second
+                }
+                if (chosenInfo != null) {
+                    val nextTarget = chosenInfo.first
+                    if (chosenInfo.third) {
+                        val idx = recentStripChannels.indexOfFirst { it.id == nextTarget.id }
+                        if (idx >= 0) sessionIdx = idx
+                    }
+                    rememberZapAnchor(nextTarget.id)
+                    zapTargetChannel = nextTarget
+                    showSyncToast("${channel.name} $failureVerb — trying ${nextTarget.name}")
+                    startSeamlessSwitch(
+                        channel = nextTarget,
+                        keepStep = keepStep,
+                        showToastIfHidden = showToastIfHidden,
+                        updateTapeFromJump = !chosenInfo.third,
+                        sourceMode = sourceMode,
+                        sourceCategory = chosenInfo.second,
+                        serverIdx = 0,
+                        channelHopsRemaining = channelHopsRemaining - 1,
+                        visitedIds = nextVisited
+                    )
+                    return
+                }
+            }
             zapTargetChannel = null
-            showSyncToast("Couldn't open ${channel.name} — staying on ${currentChannel.name}")
+            zapToastVisible = false
+            rememberZapAnchor(channel.id)
+            showSyncToast("${channel.name} $failureVerb — staying on ${currentChannel.name}")
+        }
+
+        val source = buildMediaSource(channel, chosenServer)
+        if (source == null) {
+            cancelStandby(clearPendingUi = true)
+            tryNextServerOrChannel("couldn't open")
             return
         }
 
         cancelStandby(clearPendingUi = false)
         pendingChannel = channel
+        pendingServerIdx = safeServerIdx
         if (showToastIfHidden && keepStep == 0) {
             zapToastVisible = true
             zapToastTick++
@@ -947,7 +1262,7 @@ fun IptvPlayerScreen(
         }
         val standby = createExoPlayer(nextProcessor, isStandby = true)
         if (standby == null) {
-            playDirect(channel, keepStep, showToastIfHidden, updateTapeFromJump, sourceMode, sourceCategory)
+            playDirect(channel, keepStep, showToastIfHidden, updateTapeFromJump, sourceMode, sourceCategory, serverIdx = safeServerIdx)
             return
         }
 
@@ -962,12 +1277,10 @@ fun IptvPlayerScreen(
                     runCatching { standby.removeListener(this) }
 
                     val oldActive = playerHolder.active
-                    // Mute & pause old player at the exact instant the new stream is ready
                     runCatching {
                         oldActive?.volume = 0f
                         oldActive?.playWhenReady = false
                     }
-                    // Atomic surface handoff on PlayerView (keepContentOnPlayerReset avoids any black flash)
                     runCatching {
                         standby.volume = 1f
                         standby.playWhenReady = true
@@ -981,6 +1294,20 @@ fun IptvPlayerScreen(
                     playerHolder.standbyAudioDelay = null
                     playerHolder.standbyUsesCustomAudioSink = false
 
+                    val switchedChannel = channel.id != currentChannel.id
+                    if (switchedChannel) {
+                        stallTimestampsMs = emptyList()
+                        boostedBufferActive = false
+                        autoPromoted1080 = false
+                        failedSweepIds.clear()
+                        lastZapAnchorId = null
+                        lastZapAnchorAtMs = 0L
+                    }
+                    activeServerIdx = safeServerIdx
+                    pendingServerIdx = 0
+                    hasReachedReadyForStream = true
+                    activeStreamAttemptNonce++
+
                     activePlayer = standby
                     isPlaying = true
                     isBuffering = false
@@ -991,12 +1318,13 @@ fun IptvPlayerScreen(
                         channel = channel,
                         keepStep = keepStep,
                         showToastIfHidden = showToastIfHidden,
-                        updateTapeFromJump = updateTapeFromJump,
+                        updateTapeFromJump = if (switchedChannel) updateTapeFromJump else false,
                         sourceMode = sourceMode,
                         sourceCategory = sourceCategory,
                         deferParentNotify = true
                     )
-                    // Release previous player cleanly after handoff
+                    applyResolutionCapToPlayer(standby, effectiveResolutionCap)
+                    audioLeveler.update(standby.audioSessionId, currentAutoAudioLeveling)
                     releasePlayerSafely(oldActive)
                 }
             }
@@ -1007,7 +1335,6 @@ fun IptvPlayerScreen(
                 standbyTimeoutJob?.cancel()
                 standbyTimeoutJob = null
                 cancelStandby(clearPendingUi = true)
-                zapTargetChannel = null
 
                 val code = error.errorCode
                 val msg = error.message.orEmpty().lowercase()
@@ -1019,7 +1346,7 @@ fun IptvPlayerScreen(
                         msg.contains("codec")
 
                 if (isDecoderConflict) {
-                    // Device hardware allows only one decoder at a time: switch cleanly via single player
+                    zapTargetChannel = null
                     playDirect(
                         channel,
                         keepStep = keepStep,
@@ -1027,12 +1354,11 @@ fun IptvPlayerScreen(
                         updateTapeFromJump = updateTapeFromJump,
                         sourceMode = sourceMode,
                         sourceCategory = sourceCategory,
-                        deferParentNotify = true
+                        deferParentNotify = true,
+                        serverIdx = safeServerIdx
                     )
                 } else {
-                    // Broken stream: keep current live channel playing uninterrupted
-                    zapToastVisible = false
-                    showSyncToast("Couldn't load ${channel.name} — staying on ${currentChannel.name}")
+                    tryNextServerOrChannel("offline")
                 }
             }
         }
@@ -1051,19 +1377,16 @@ fun IptvPlayerScreen(
         }
         if (started.isFailure) {
             cancelStandby(clearPendingUi = true)
-            zapTargetChannel = null
-            playDirect(channel, keepStep, showToastIfHidden, updateTapeFromJump, sourceMode, sourceCategory)
+            tryNextServerOrChannel("couldn't start")
             return
         }
 
         standbyTimeoutJob = scope.launch {
-            delay(10_000L)
+            delay(currentServerTimeoutSec * 1000L)
             if (!swapped && playerHolder.standby === standby) {
                 swapped = true
                 cancelStandby(clearPendingUi = true)
-                zapTargetChannel = null
-                zapToastVisible = false
-                showSyncToast("Timed out loading ${channel.name} — staying on ${currentChannel.name}")
+                tryNextServerOrChannel("timed out")
             }
         }
     }
@@ -1074,10 +1397,14 @@ fun IptvPlayerScreen(
         val nextNeedsCustom = clamped > 0
         onSetSyncOffset(currentChannel.id, clamped)
         if (prevNeedsCustom != nextNeedsCustom) {
+            val chosenServer = serversFor(currentChannel).getOrNull(activeServerIdx)
             val player = ensurePlayerForDelay(clamped.coerceAtLeast(0))
-            val source = buildMediaSource(currentChannel)
+            val source = buildMediaSource(currentChannel, chosenServer)
             if (player != null && source != null) {
                 isBuffering = true
+                hasReachedReadyForStream = false
+                activeStreamAttemptNonce++
+                applyResolutionCapToPlayer(player, effectiveResolutionCap)
                 runCatching {
                     player.stop()
                     player.clearMediaItems()
@@ -1121,6 +1448,8 @@ fun IptvPlayerScreen(
             }
             if (downStep == 1 && nextStep != 1) {
                 syncPanelOpen = false
+                resPanelOpen = false
+                serverPanelOpen = false
                 transitionJob = scope.launch {
                     runCatching { rootFocus.requestFocus() }
                     withFrameNanos { }
@@ -1250,6 +1579,7 @@ fun IptvPlayerScreen(
 
         if (canReuse && claimed != null) {
             claimedProcessor?.setDelayMs(targetDelayMs)
+            applyResolutionCapToPlayer(claimed, effectiveResolutionCap)
             runCatching {
                 claimed.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -1265,6 +1595,7 @@ fun IptvPlayerScreen(
             playerHolder.activeAudioDelay = claimedProcessor
             playerHolder.activeUsesCustomAudioSink = claimedHasCustomSink
             activePlayer = claimed
+            hasReachedReadyForStream = claimed.playbackState == Player.STATE_READY
             isPlaying = claimed.playWhenReady
             isBuffering = claimed.playbackState == Player.STATE_BUFFERING
             multiViewMode = 1
@@ -1304,6 +1635,8 @@ fun IptvPlayerScreen(
 
     fun enterMultiViewMode(nextMode: Int) {
         syncPanelOpen = false
+        resPanelOpen = false
+        serverPanelOpen = false
         val clampedMode = if (nextMode == 2) 2 else 1
         if (clampedMode == 1) {
             val activeCh = if (multiViewMode > 1) multiViewSlots.getOrNull(focusedSlot) ?: currentChannel else currentChannel
@@ -1332,6 +1665,8 @@ fun IptvPlayerScreen(
 
     fun zoomIntoMultiTile(slotIdx: Int) {
         syncPanelOpen = false
+        resPanelOpen = false
+        serverPanelOpen = false
         val safeIdx = slotIdx.coerceIn(0, 1)
         focusedSlot = safeIdx
         val target = multiViewSlots.getOrNull(safeIdx) ?: currentChannel
@@ -1417,6 +1752,8 @@ fun IptvPlayerScreen(
         }
 
         zapTargetChannel = channel
+        rememberZapAnchor(channel.id)
+        failedSweepIds.clear()
         if (showToastIfHidden && keepStep == 0) {
             zapToastVisible = true
             zapToastTick++
@@ -1450,7 +1787,7 @@ fun IptvPlayerScreen(
     fun zapAll(delta: Int, keepStep: Int, showToast: Boolean = false) {
         if (orderedByCategory.isEmpty()) return
         val dir = if (delta < 0) -1 else 1
-        val anchorId = zapTargetChannel?.id ?: pendingChannel?.id ?: currentChannel.id
+        val anchorId = resolveZapAnchorId()
         val idx = orderedByCategory.indexOfFirst { it.id == anchorId }
         val base = if (idx == -1) activeAllIdx else idx
         val nextIdx = (base + delta + orderedByCategory.size) % orderedByCategory.size
@@ -1515,7 +1852,8 @@ fun IptvPlayerScreen(
             }
             return
         }
-        val anchor = zapTargetChannel ?: pendingChannel ?: currentChannel
+        val anchorId = resolveZapAnchorId()
+        val anchor = channelById[anchorId] ?: zapTargetChannel ?: pendingChannel ?: currentChannel
         when (activeMode) {
             "recent" -> {
                 if (recentStripChannels.isEmpty()) return
@@ -1657,15 +1995,90 @@ fun IptvPlayerScreen(
         )
     }
 
-    // Safety timeout so unresponsive streams trigger the error card + auto-skip countdown
-    LaunchedEffect(currentChannel.id, isBuffering, playerError) {
-        if (!isBuffering || playerError != null) return@LaunchedEffect
-        delay(12_000L)
-        if (isBuffering && playerError == null) {
-            isBuffering = false
-            playerError = "Timed out loading stream."
-            autoSkipCancelled = false
-            if (downStep == 0) downStep = 1
+    fun handleActiveStreamFailure(reason: String, serverIdxOverride: Int = activeServerIdx) {
+        val servers = serversFor(currentChannel)
+        if (serverIdxOverride + 1 < servers.size) {
+            val nextSrv = serverIdxOverride + 1
+            showSyncToast("${currentChannel.name}: Server ${nextSrv + 1}/${servers.size}…")
+            val ctx = resolveErrorContext()
+            playDirect(
+                channel = currentChannel,
+                keepStep = downStep,
+                showToastIfHidden = downStep == 0,
+                updateTapeFromJump = false,
+                sourceMode = ctx.first,
+                sourceCategory = ctx.second,
+                deferParentNotify = true,
+                serverIdx = nextSrv,
+                resetSweep = false
+            )
+            return
+        }
+        failedSweepIds.add(currentChannel.id)
+        val maxSweep = (orderedByCategory.size - 1).coerceIn(0, 12)
+        val ctx = resolveErrorContext()
+        var chosenNext: Triple<IptvChannel, String, Boolean>? = null
+        if (failedSweepIds.size <= maxSweep && maxSweep > 0) {
+            var probeChannel = currentChannel
+            var probeCategory = ctx.second
+            val maxWalk = orderedByCategory.size.coerceAtLeast(1)
+            for (walk in 0 until maxWalk) {
+                val info = getNextInMode(probeChannel, lastSwitchDir, ctx.first, probeCategory) ?: break
+                val cand = info.first
+                if (cand.id == probeChannel.id) break
+                if (!failedSweepIds.contains(cand.id)) {
+                    chosenNext = info
+                    break
+                }
+                probeChannel = cand
+                probeCategory = info.second
+            }
+        }
+        if (chosenNext != null) {
+            val (nextTarget, nextCat, fromTape) = chosenNext
+            rememberZapAnchor(nextTarget.id)
+            if (fromTape) {
+                val idx = recentStripChannels.indexOfFirst { it.id == nextTarget.id }
+                if (idx >= 0) sessionIdx = idx
+            }
+            showSyncToast("${currentChannel.name} unavailable — trying ${nextTarget.name}")
+            playDirect(
+                channel = nextTarget,
+                keepStep = downStep,
+                showToastIfHidden = downStep == 0,
+                updateTapeFromJump = !fromTape,
+                sourceMode = ctx.first,
+                sourceCategory = nextCat,
+                deferParentNotify = true,
+                serverIdx = 0,
+                resetSweep = false
+            )
+            return
+        }
+        isBuffering = false
+        playerError = "No working channels right now ($reason)"
+        autoSkipCancelled = true
+        if (downStep == 0) downStep = 1
+    }
+    activeFailHandler = { reason, srvIdx -> handleActiveStreamFailure(reason, srvIdx) }
+
+    // Per-server wait timeout: cascades to S2..S5 first, then shows countdown error / auto-skip
+    LaunchedEffect(
+        currentChannel.id,
+        activeServerIdx,
+        activeStreamAttemptNonce,
+        isBuffering,
+        hasReachedReadyForStream,
+        playerError,
+        multiViewMode,
+        serverTimeoutSeconds
+    ) {
+        if (multiViewMode != 1 || !isBuffering || hasReachedReadyForStream || playerError != null) {
+            return@LaunchedEffect
+        }
+        delay(serverTimeoutSeconds.coerceIn(1, 10) * 1000L)
+        if (multiViewMode == 1 && isBuffering && !hasReachedReadyForStream && playerError == null) {
+            handleActiveStreamFailure("Timed out loading Server ${activeServerIdx + 1}.")
         }
     }
 
@@ -1734,8 +2147,10 @@ fun IptvPlayerScreen(
     // Guard Android system Back press inside fullscreen player even if focus is temporarily shifting
     BackHandler {
         when {
-            syncPanelOpen -> {
+            syncPanelOpen || resPanelOpen || serverPanelOpen -> {
                 syncPanelOpen = false
+                resPanelOpen = false
+                serverPanelOpen = false
                 interactionTick++
                 scope.launch {
                     withFrameNanos { }
@@ -1771,11 +2186,11 @@ fun IptvPlayerScreen(
         }
     }
 
-    // Auto-hide overlays smoothly while playing using user-selected duration (at least 15s while tuning sync)
-    LaunchedEffect(downStep, interactionTick, isPlaying, playerError, controlsTimeoutSeconds, syncPanelOpen, multiViewMode) {
+    // Auto-hide overlays smoothly while playing using user-selected duration (at least 15s while tuning Step 1 panels)
+    LaunchedEffect(downStep, interactionTick, isPlaying, playerError, controlsTimeoutSeconds, syncPanelOpen, resPanelOpen, serverPanelOpen, multiViewMode) {
         if (playerError != null || (multiViewMode == 1 && !isPlaying) || downStep == 0) return@LaunchedEffect
         val baseMs = controlsTimeoutSeconds.coerceIn(5, 120) * 1000L
-        val timeoutMs = if (syncPanelOpen) maxOf(baseMs, 15_000L) else baseMs
+        val timeoutMs = if (syncPanelOpen || resPanelOpen || serverPanelOpen) maxOf(baseMs, 15_000L) else baseMs
         delay(timeoutMs)
         transitionStep(0)
     }
@@ -1785,14 +2200,85 @@ fun IptvPlayerScreen(
         playerHolder.activeAudioDelay?.setDelayMs(currentSyncMs.coerceAtLeast(0))
     }
 
-    // Manage focus cleanly when opening or closing the Sync panel
-    LaunchedEffect(downStep, syncPanelOpen) {
+    // Apply live TrackSelector resolution cap across single-screen players
+    LaunchedEffect(activePlayer, effectiveResolutionCap, multiViewMode) {
+        if (multiViewMode == 1) {
+            applyResolutionCapToPlayer(activePlayer, effectiveResolutionCap)
+        }
+    }
+
+    // Smart Auto 720p-first -> 1080p promotion after 7s of healthy steady playback and >= 6s buffer ahead
+    LaunchedEffect(
+        currentChannel.id,
+        safePlaybackResMode,
+        autoPromoted1080,
+        isBuffering,
+        isPlaying,
+        playerError,
+        multiViewMode,
+        autoCooldownUntilMs,
+        activePlayer
+    ) {
+        if (safePlaybackResMode != "auto") {
+            autoPromoted1080 = false
+            return@LaunchedEffect
+        }
+        if (multiViewMode != 1 || autoPromoted1080 || isBuffering || !isPlaying || playerError != null || activePlayer == null) {
+            return@LaunchedEffect
+        }
+        val startedHealthyAt = System.currentTimeMillis()
+        while (
+            safePlaybackResMode == "auto" &&
+            !autoPromoted1080 &&
+            multiViewMode == 1 &&
+            !isBuffering &&
+            isPlaying &&
+            playerError == null
+        ) {
+            delay(1_000L)
+            val p = activePlayer ?: break
+            val now = System.currentTimeMillis()
+            val bufferedAhead = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)
+            val requiredAheadMs = minOf(4_500L, maxOf(2_500L, (currentBufferMaxSec * 1000L) / 4L))
+            if (now >= autoCooldownUntilMs && now - startedHealthyAt >= 7_000L && bufferedAhead >= requiredAheadMs) {
+                autoPromoted1080 = true
+                applyResolutionCapToPlayer(p, "1080")
+                break
+            }
+        }
+    }
+
+    // Synchronize Balanced TV Auto Audio Leveling onto the active audio session
+    LaunchedEffect(activePlayer, multiViewMode, focusedSlot, multiViewSlots, autoAudioLeveling) {
+        if (multiViewMode == 1) {
+            val sid = activePlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            audioLeveler.update(sid, autoAudioLeveling)
+        } else {
+            delay(160L)
+            val slotPlayer = playerHolder.dualSlotPlayers.getOrNull(focusedSlot.coerceIn(0, 1))
+            val sid = slotPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            audioLeveler.update(sid, autoAudioLeveling)
+        }
+    }
+
+    // Manage focus cleanly when opening or closing Step 1 sub-panels
+    LaunchedEffect(downStep, syncPanelOpen, resPanelOpen, serverPanelOpen) {
         if (downStep != 1) {
             if (syncPanelOpen) syncPanelOpen = false
+            if (resPanelOpen) resPanelOpen = false
+            if (serverPanelOpen) serverPanelOpen = false
         } else if (syncPanelOpen) {
             withFrameNanos { }
             withFrameNanos { }
             runCatching { syncAutoFocus.requestFocus() }
+        } else if (resPanelOpen) {
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { resPanelFocus.requestFocus() }
+        } else if (serverPanelOpen) {
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { serverPanelFocus.requestFocus() }
         }
     }
 
@@ -1815,7 +2301,16 @@ fun IptvPlayerScreen(
         val player = activePlayer ?: return@DisposableEffect onDispose { }
         isPlaying = player.playWhenReady
         isBuffering = player.playbackState == Player.STATE_BUFFERING
+        if (player.playbackState == Player.STATE_READY) {
+            hasReachedReadyForStream = true
+            audioLeveler.update(player.audioSessionId, currentAutoAudioLeveling)
+        }
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (playerHolder.active !== player) return
+                audioLeveler.update(audioSessionId, currentAutoAudioLeveling)
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (playerHolder.active !== player) return
                 isPlaying = playing
@@ -1825,8 +2320,62 @@ fun IptvPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playerHolder.active !== player) return
                 when (playbackState) {
-                    Player.STATE_BUFFERING -> if (playerError == null) isBuffering = true
-                    Player.STATE_READY -> isBuffering = false
+                    Player.STATE_BUFFERING -> {
+                        if (playerError == null) {
+                            isBuffering = true
+                            if (hasReachedReadyForStream) {
+                                val now = System.currentTimeMillis()
+                                val recent = stallTimestampsMs.filter { now - it <= 45_000L } + now
+                                stallTimestampsMs = recent
+                                if (safePlaybackResMode == "auto") {
+                                    autoPromoted1080 = false
+                                    autoCooldownUntilMs = now + 30_000L
+                                    applyResolutionCapToPlayer(player, "720")
+                                }
+                                if (recent.size >= 2 && currentAutoBufferBoost && !boostedBufferActive) {
+                                    boostedBufferActive = true
+                                    showSyncToast("Auto-expanded buffer for smoother playback.")
+                                }
+                                if (recent.size >= 3) {
+                                    stallTimestampsMs = emptyList()
+                                    val servers = serversFor(currentChannel)
+                                    if (activeServerIdx + 1 < servers.size) {
+                                        handleActiveStreamFailure("Unstable playback on Server ${activeServerIdx + 1}.")
+                                    } else {
+                                        val ctx = resolveErrorContext()
+                                        val nextInfo = getNextInMode(currentChannel, lastSwitchDir, ctx.first, ctx.second)
+                                        if (nextInfo != null) {
+                                            val (nextTarget, nextCat, fromTape) = nextInfo
+                                            if (fromTape) {
+                                                val idx = recentStripChannels.indexOfFirst { it.id == nextTarget.id }
+                                                if (idx >= 0) sessionIdx = idx
+                                            }
+                                            showSyncToast("${currentChannel.name} unstable — switching to ${nextTarget.name}")
+                                            startSeamlessSwitch(
+                                                channel = nextTarget,
+                                                keepStep = downStep,
+                                                showToastIfHidden = downStep == 0,
+                                                updateTapeFromJump = !fromTape,
+                                                sourceMode = ctx.first,
+                                                sourceCategory = nextCat
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Player.STATE_READY -> {
+                        val firstReady = !hasReachedReadyForStream
+                        hasReachedReadyForStream = true
+                        isBuffering = false
+                        failedSweepIds.clear()
+                        if (firstReady) {
+                            lastZapAnchorId = null
+                            lastZapAnchorAtMs = 0L
+                        }
+                        audioLeveler.update(player.audioSessionId, currentAutoAudioLeveling)
+                    }
                     Player.STATE_ENDED -> isBuffering = false
                     else -> Unit
                 }
@@ -1834,10 +2383,7 @@ fun IptvPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (playerHolder.active !== player) return
-                isBuffering = false
-                playerError = "Stream could not be played (${error.errorCodeName})."
-                autoSkipCancelled = false
-                if (downStep == 0) downStep = 1
+                handleActiveStreamFailure("Stream could not be played (${error.errorCodeName}).")
             }
         }
         player.addListener(listener)
@@ -1846,7 +2392,7 @@ fun IptvPlayerScreen(
         }
     }
 
-    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, dual slots, then active player
+    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, dual slots, audio leveler, then active player
     DisposableEffect(Unit) {
         onDispose {
             transitionJob?.cancel()
@@ -1854,6 +2400,7 @@ fun IptvPlayerScreen(
             zapDebounceJob?.cancel()
             zapDebounceJob = null
             cancelStandby(clearPendingUi = false)
+            audioLeveler.release()
             for (i in 0..1) {
                 releaseDualSlotSafely(i)
             }
@@ -1875,11 +2422,12 @@ fun IptvPlayerScreen(
                 runCatching {
                     val native = keyEvent.nativeKeyEvent
                     val code = native.keyCode
+                    val anySubPanelOpen = syncPanelOpen || resPanelOpen || serverPanelOpen
 
                     // Consume matching ACTION_UP events when player navigation owns the key so Android TV View fallback never fires
                     if (native.action == KeyEvent.ACTION_UP) {
                         return@onPreviewKeyEvent when (code) {
-                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> !syncPanelOpen
+                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> !anySubPanelOpen
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> downStep != 1
                             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN -> true
                             else -> false
@@ -1892,8 +2440,10 @@ fun IptvPlayerScreen(
                     when (code) {
                         KeyEvent.KEYCODE_BACK -> {
                             when {
-                                syncPanelOpen -> {
+                                anySubPanelOpen -> {
                                     syncPanelOpen = false
+                                    resPanelOpen = false
+                                    serverPanelOpen = false
                                     interactionTick++
                                     scope.launch {
                                         withFrameNanos { }
@@ -1934,7 +2484,7 @@ fun IptvPlayerScreen(
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (syncPanelOpen) return@onPreviewKeyEvent false
+                            if (anySubPanelOpen) return@onPreviewKeyEvent false
                             when {
                                 downStep == 0 -> true
                                 downStep == 1 -> {
@@ -1950,7 +2500,7 @@ fun IptvPlayerScreen(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (syncPanelOpen) return@onPreviewKeyEvent false
+                            if (anySubPanelOpen) return@onPreviewKeyEvent false
                             zapToastVisible = false
                             val steps = computeEnabledStepNumbers(currentStep3Mode, currentStep4Mode)
                             if (downStep == 0) {
@@ -2324,14 +2874,26 @@ fun IptvPlayerScreen(
                 }
             } else null
 
+            val menuDisplayServers = serversFor(menuDisplayChannel)
+            val displayServerIdx = if (multiViewMode == 1) {
+                activeServerIdx.coerceIn(0, (menuDisplayServers.size - 1).coerceAtLeast(0))
+            } else 0
+
             PlayerBottomOverlay(
                 downStep = downStep,
                 syncPanelOpen = syncPanelOpen,
+                resPanelOpen = resPanelOpen,
+                serverPanelOpen = serverPanelOpen,
                 multiViewMode = multiViewMode,
                 currentChannel = menuDisplayChannel,
+                currentServers = menuDisplayServers,
+                activeServerIdx = displayServerIdx,
+                playbackResolutionMode = safePlaybackResMode,
                 currentSyncMs = menuDisplaySyncMs,
                 syncStatusMsg = syncStatusMsg,
                 syncAutoFocus = syncAutoFocus,
+                resPanelFocus = resPanelFocus,
+                serverPanelFocus = serverPanelFocus,
                 firstControlFocus = firstControlFocus,
                 isPlaying = menuDisplayPlaying,
                 isFav = menuDisplayFav,
@@ -2361,23 +2923,24 @@ fun IptvPlayerScreen(
                 onAutoSyncReset = {
                     if (multiViewMode == 2) {
                         onSetSyncOffset(menuDisplayChannel.id, 0)
-                        showSyncToast("Auto-synced live stream. Fine-tune if still off.")
+                        showSyncToast("Auto-synced live stream. Fine-tune in 100ms steps if still off.")
                         interactionTick++
                         runCatching {
                             playerHolder.dualSlotPlayers.getOrNull(focusedSlot)?.let { p ->
                                 playerHolder.playerAudioDelayMap[p]?.setDelayMs(0)
                                 p.seekToDefaultPosition()
-                                p.prepare()
                                 p.playWhenReady = true
                             }
                         }
                     } else {
-                        applySyncOffsetForCurrentChannel(0, "Auto-synced live stream. Fine-tune if still off.")
-                        runCatching {
-                            activePlayer?.let { p ->
-                                p.seekToDefaultPosition()
-                                p.prepare()
-                                p.playWhenReady = true
+                        val wasCustom = playerHolder.activeUsesCustomAudioSink
+                        applySyncOffsetForCurrentChannel(0, "Auto-synced live stream. Fine-tune in 100ms steps if still off.")
+                        if (!wasCustom) {
+                            runCatching {
+                                activePlayer?.let { p ->
+                                    p.seekToDefaultPosition()
+                                    p.playWhenReady = true
+                                }
                             }
                         }
                     }
@@ -2387,14 +2950,19 @@ fun IptvPlayerScreen(
                     val msg = when {
                         next > 0 -> "Audio delayed +${next}ms for this channel."
                         next == 0 -> "Reset sync to 0ms for this channel."
-                        else -> "Saved ${next}ms for this channel. On live TV, try Auto Sync or Audio +ms."
+                        else -> "Saved ${next}ms for this channel. On live TV, try Auto Sync or +100ms."
                     }
                     if (multiViewMode == 2) {
                         onSetSyncOffset(menuDisplayChannel.id, next)
-                        playerHolder.dualSlotPlayers.getOrNull(focusedSlot)?.let { p ->
-                            playerHolder.playerAudioDelayMap[p]?.setDelayMs(next.coerceAtLeast(0))
+                        val slotPlayer = playerHolder.dualSlotPlayers.getOrNull(focusedSlot)
+                        val proc = slotPlayer?.let { playerHolder.playerAudioDelayMap[it] }
+                        proc?.setDelayMs(next.coerceAtLeast(0))
+                        val dualMsg = if (proc == null && next > 0) {
+                            "Saved +${next}ms · Switch to 1 screen to apply live audio delay."
+                        } else {
+                            msg
                         }
-                        showSyncToast(msg)
+                        showSyncToast(dualMsg)
                         interactionTick++
                     } else {
                         applySyncOffsetForCurrentChannel(next, msg)
@@ -2420,6 +2988,56 @@ fun IptvPlayerScreen(
                         runCatching { firstControlFocus.requestFocus() }
                     }
                 },
+                onSelectResolutionMode = { mode ->
+                    autoPromoted1080 = false
+                    autoCooldownUntilMs = 0L
+                    onSelectPlaybackResolutionMode(mode)
+                    val immediateCap = if (mode == "auto") "720" else mode
+                    if (multiViewMode == 1) {
+                        applyResolutionCapToPlayer(activePlayer, immediateCap)
+                    }
+                    showSyncToast("Video Resolution: ${formatResolutionChipLabel(mode)}")
+                    interactionTick++
+                },
+                onDoneRes = {
+                    resPanelOpen = false
+                    interactionTick++
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { firstControlFocus.requestFocus() }
+                    }
+                },
+                onSelectServer = { srvIdx ->
+                    serverPanelOpen = false
+                    interactionTick++
+                    if (multiViewMode == 1 && srvIdx in menuDisplayServers.indices) {
+                        if (srvIdx != activeServerIdx) {
+                            showSyncToast("Switching to Server ${srvIdx + 1}/${menuDisplayServers.size}…")
+                            val ctx = resolveErrorContext()
+                            startSeamlessSwitch(
+                                channel = currentChannel,
+                                keepStep = downStep,
+                                showToastIfHidden = false,
+                                updateTapeFromJump = false,
+                                sourceMode = ctx.first,
+                                sourceCategory = ctx.second,
+                                serverIdx = srvIdx
+                            )
+                        }
+                    }
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { firstControlFocus.requestFocus() }
+                    }
+                },
+                onDoneServer = {
+                    serverPanelOpen = false
+                    interactionTick++
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { firstControlFocus.requestFocus() }
+                    }
+                },
                 onTogglePlay = {
                     if (multiViewMode == 2) {
                         toggleActiveSlotPause()
@@ -2432,7 +3050,30 @@ fun IptvPlayerScreen(
                     toggleDualScreenMode()
                 },
                 onToggleSyncPanel = {
-                    syncPanelOpen = !syncPanelOpen
+                    val next = !syncPanelOpen
+                    syncPanelOpen = next
+                    if (next) {
+                        resPanelOpen = false
+                        serverPanelOpen = false
+                    }
+                    interactionTick++
+                },
+                onToggleResPanel = {
+                    val next = !resPanelOpen
+                    resPanelOpen = next
+                    if (next) {
+                        syncPanelOpen = false
+                        serverPanelOpen = false
+                    }
+                    interactionTick++
+                },
+                onToggleServerPanel = {
+                    val next = !serverPanelOpen
+                    serverPanelOpen = next
+                    if (next) {
+                        syncPanelOpen = false
+                        resPanelOpen = false
+                    }
                     interactionTick++
                 },
                 onToggleFavorite = {
@@ -2694,11 +3335,18 @@ private fun PlayerErrorOverlay(
 private fun PlayerBottomOverlay(
     downStep: Int,
     syncPanelOpen: Boolean,
+    resPanelOpen: Boolean,
+    serverPanelOpen: Boolean,
     multiViewMode: Int,
     currentChannel: IptvChannel,
+    currentServers: List<ChannelServer>,
+    activeServerIdx: Int,
+    playbackResolutionMode: String,
     currentSyncMs: Int,
     syncStatusMsg: String?,
     syncAutoFocus: FocusRequester,
+    resPanelFocus: FocusRequester,
+    serverPanelFocus: FocusRequester,
     firstControlFocus: FocusRequester,
     isPlaying: Boolean,
     isFav: Boolean,
@@ -2729,9 +3377,15 @@ private fun PlayerBottomOverlay(
     onAdjustSync: (Int) -> Unit,
     onResetSync: () -> Unit,
     onDoneSync: () -> Unit,
+    onSelectResolutionMode: (String) -> Unit,
+    onDoneRes: () -> Unit,
+    onSelectServer: (Int) -> Unit,
+    onDoneServer: () -> Unit,
     onTogglePlay: () -> Unit,
     onToggleDualScreen: () -> Unit,
     onToggleSyncPanel: () -> Unit,
+    onToggleResPanel: () -> Unit,
+    onToggleServerPanel: () -> Unit,
     onToggleFavorite: () -> Unit,
     onHideChannel: () -> Unit,
     onClose: () -> Unit,
@@ -2771,6 +3425,24 @@ private fun PlayerBottomOverlay(
                         onResetSync = onResetSync,
                         onDone = onDoneSync
                     )
+                } else if (resPanelOpen) {
+                    PlayerResolutionPanel(
+                        currentMode = playbackResolutionMode,
+                        accent = accent,
+                        firstFocus = resPanelFocus,
+                        onSelectMode = onSelectResolutionMode,
+                        onDone = onDoneRes
+                    )
+                } else if (serverPanelOpen && currentServers.size > 1) {
+                    PlayerServerPanel(
+                        channelName = currentChannel.name,
+                        servers = currentServers,
+                        activeServerIdx = activeServerIdx,
+                        accent = accent,
+                        firstFocus = serverPanelFocus,
+                        onSelectServer = onSelectServer,
+                        onDone = onDoneServer
+                    )
                 }
 
                 PlayerStep1MenuBar(
@@ -2782,6 +3454,11 @@ private fun PlayerBottomOverlay(
                     isFav = isFav,
                     multiViewMode = multiViewMode,
                     syncPanelOpen = syncPanelOpen,
+                    resPanelOpen = resPanelOpen,
+                    serverPanelOpen = serverPanelOpen,
+                    playbackResolutionMode = playbackResolutionMode,
+                    serversCount = if (multiViewMode == 1) currentServers.size else 1,
+                    activeServerIdx = activeServerIdx,
                     currentSyncMs = currentSyncMs,
                     epgProgress = epgProgress,
                     accent = accent,
@@ -2789,6 +3466,8 @@ private fun PlayerBottomOverlay(
                     onTogglePlay = onTogglePlay,
                     onToggleDualScreen = onToggleDualScreen,
                     onToggleSyncPanel = onToggleSyncPanel,
+                    onToggleResPanel = onToggleResPanel,
+                    onToggleServerPanel = onToggleServerPanel,
                     onToggleFavorite = onToggleFavorite,
                     onHideChannel = onHideChannel,
                     onClose = onClose
@@ -2826,6 +3505,119 @@ private fun PlayerBottomOverlay(
                 accent = accent,
                 onSelectStep = { stepNum, _ -> onSelectStep(stepNum) }
             )
+        }
+    }
+}
+
+@Composable
+private fun PlayerResolutionPanel(
+    currentMode: String,
+    accent: Color,
+    firstFocus: FocusRequester,
+    onSelectMode: (String) -> Unit,
+    onDone: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xD80D0D14))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Video Resolution · Auto starts 720p then steps up to 1080p",
+                color = CinemaText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = formatResolutionChipLabel(currentMode),
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val options = listOf("auto" to "Auto", "480" to "480p", "720" to "720p", "1080" to "1080p")
+            options.forEachIndexed { idx, (key, label) ->
+                TvActionButton(
+                    label = label,
+                    primary = currentMode == key,
+                    compact = true,
+                    accent = accent,
+                    modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    onClick = { onSelectMode(key) }
+                )
+            }
+            TvActionButton(label = "Done", compact = true, onClick = onDone)
+        }
+    }
+}
+
+@Composable
+private fun PlayerServerPanel(
+    channelName: String,
+    servers: List<ChannelServer>,
+    activeServerIdx: Int,
+    accent: Color,
+    firstFocus: FocusRequester,
+    onSelectServer: (Int) -> Unit,
+    onDone: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xD80D0D14))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Servers · $channelName (fastest first)",
+            color = CinemaText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            servers.forEachIndexed { idx, srv ->
+                val msLabel = srv.latencyMs?.let { "${it}ms" } ?: "Running"
+                val sourceTag = srv.playlistName.ifBlank { "Server" }
+                TvActionButton(
+                    label = "S${idx + 1} · $sourceTag ($msLabel)",
+                    primary = idx == activeServerIdx,
+                    compact = true,
+                    accent = accent,
+                    modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    onClick = { onSelectServer(idx) }
+                )
+            }
+            TvActionButton(label = "Done", compact = true, onClick = onDone)
         }
     }
 }
@@ -2878,9 +3670,9 @@ private fun PlayerSyncPanel(
                 } else if (showRemoteHints) {
                     Text(
                         text = if (currentSyncMs < 0) {
-                            "Saved for this channel. On live streams without DVR, try Auto Sync or Audio +ms."
+                            "Saved for this channel. On live streams without DVR, try Auto Sync or +100ms."
                         } else {
-                            "This channel only · Audio too early: Audio +ms · Audio late: Video +ms"
+                            "This channel only · Adjust in 100ms steps · Saved per channel"
                         },
                         color = Color.White.copy(alpha = remoteHintsAlpha),
                         fontSize = 10.sp,
@@ -2904,8 +3696,8 @@ private fun PlayerSyncPanel(
                 Text(
                     text = when {
                         currentSyncMs == 0 -> "Synced (0ms)"
-                        currentSyncMs > 0 -> "Audio +${currentSyncMs}ms"
-                        else -> "Video +${kotlin.math.abs(currentSyncMs)}ms"
+                        currentSyncMs > 0 -> "+${currentSyncMs}ms"
+                        else -> "${currentSyncMs}ms"
                     },
                     color = when {
                         currentSyncMs > 0 -> Color(0xFFFCD34D)
@@ -2932,11 +3724,9 @@ private fun PlayerSyncPanel(
                 modifier = Modifier.focusRequester(syncAutoFocus),
                 onClick = onAutoSyncReset
             )
-            TvActionButton(label = "Video +200ms", onClick = { onAdjustSync(-200) })
-            TvActionButton(label = "Video +50ms", onClick = { onAdjustSync(-50) })
+            TvActionButton(label = "-100ms", onClick = { onAdjustSync(-100) })
             TvActionButton(label = "Reset 0ms", onClick = onResetSync)
-            TvActionButton(label = "Audio +50ms", onClick = { onAdjustSync(50) })
-            TvActionButton(label = "Audio +200ms", onClick = { onAdjustSync(200) })
+            TvActionButton(label = "+100ms", onClick = { onAdjustSync(100) })
             TvActionButton(label = "Done", onClick = onDone)
         }
     }
@@ -2952,6 +3742,11 @@ private fun PlayerStep1MenuBar(
     isFav: Boolean,
     multiViewMode: Int,
     syncPanelOpen: Boolean,
+    resPanelOpen: Boolean,
+    serverPanelOpen: Boolean,
+    playbackResolutionMode: String,
+    serversCount: Int,
+    activeServerIdx: Int,
     currentSyncMs: Int,
     epgProgress: Float?,
     accent: Color,
@@ -2959,6 +3754,8 @@ private fun PlayerStep1MenuBar(
     onTogglePlay: () -> Unit,
     onToggleDualScreen: () -> Unit,
     onToggleSyncPanel: () -> Unit,
+    onToggleResPanel: () -> Unit,
+    onToggleServerPanel: () -> Unit,
     onToggleFavorite: () -> Unit,
     onHideChannel: () -> Unit,
     onClose: () -> Unit
@@ -3033,6 +3830,22 @@ private fun PlayerStep1MenuBar(
                 onClick = onToggleSyncPanel,
                 icon = { tint -> SlidersVectorIcon(color = tint) }
             )
+            TvIconActionButton(
+                contentDescription = "Video resolution (${formatResolutionChipLabel(playbackResolutionMode)})",
+                primary = resPanelOpen || playbackResolutionMode != "auto",
+                accent = accent,
+                onClick = onToggleResPanel,
+                icon = { tint -> ResolutionVectorIcon(color = tint) }
+            )
+            if (serversCount > 1) {
+                TvActionButton(
+                    label = "S${activeServerIdx + 1}/$serversCount",
+                    compact = true,
+                    primary = serverPanelOpen,
+                    accent = accent,
+                    onClick = onToggleServerPanel
+                )
+            }
             TvIconActionButton(
                 contentDescription = if (isFav) "Remove from favorites" else "Add to favorites",
                 primary = isFav,

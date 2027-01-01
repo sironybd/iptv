@@ -966,6 +966,38 @@ fun SlidersVectorIcon(
 }
 
 @Composable
+fun ResolutionVectorIcon(
+    color: Color,
+    modifier: Modifier = Modifier.size(17.dp)
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val stroke = 1.65.dp.toPx()
+        val thin = 1.4.dp.toPx()
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        val corner = androidx.compose.ui.geometry.CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx())
+        // 16:9 TV frame
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.14f),
+            size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.58f),
+            cornerRadius = corner,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+        // Top-right expand corner bracket inside screen
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.62f, h * 0.28f), end = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.28f), strokeWidth = thin, cap = cap)
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.28f), end = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.43f), strokeWidth = thin, cap = cap)
+        // Bottom-left corner bracket inside screen
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.43f), end = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.58f), strokeWidth = thin, cap = cap)
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.58f), end = androidx.compose.ui.geometry.Offset(w * 0.38f, h * 0.58f), strokeWidth = thin, cap = cap)
+        // TV stand base
+        drawLine(color = color, start = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.85f), end = androidx.compose.ui.geometry.Offset(w * 0.66f, h * 0.85f), strokeWidth = thin, cap = cap)
+    }
+}
+
+@Composable
 fun CloseVectorIcon(
     color: Color,
     modifier: Modifier = Modifier.size(15.dp)

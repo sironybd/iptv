@@ -43,6 +43,13 @@ data class StartupData(
     val dualViewSplitPct: Int = 70,
     val showRemoteHints: Boolean = true,
     val remoteHintsOpacity: Int = 45,
+    val playbackResolutionMode: String = "auto",
+    val bufferProfile: String = "balanced",
+    val bufferStartMs: Int = 1200,
+    val bufferMaxSec: Int = 18,
+    val autoBufferBoost: Boolean = true,
+    val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -99,6 +106,13 @@ data class FastBootData(
     val dualViewSplitPct: Int = 70,
     val showRemoteHints: Boolean = true,
     val remoteHintsOpacity: Int = 45,
+    val playbackResolutionMode: String = "auto",
+    val bufferProfile: String = "balanced",
+    val bufferStartMs: Int = 1200,
+    val bufferMaxSec: Int = 18,
+    val autoBufferBoost: Boolean = true,
+    val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -155,6 +169,13 @@ data class FullBackupSettings(
     val dualViewSplitPct: Int? = null,
     val showRemoteHints: Boolean? = null,
     val remoteHintsOpacity: Int? = null,
+    val playbackResolutionMode: String? = null,
+    val bufferProfile: String? = null,
+    val bufferStartMs: Int? = null,
+    val bufferMaxSec: Int? = null,
+    val autoBufferBoost: Boolean? = null,
+    val serverTimeoutSeconds: Int? = null,
+    val autoAudioLeveling: Boolean? = null,
     val showHomeFavorites: Boolean?,
     val showHomeFrequent: Boolean?,
     val showHomeRecent: Boolean?,
@@ -249,6 +270,13 @@ class PreferencesRepository(private val context: Context) {
         val backupFolderId = stringPreferencesKey("backup_folder_id")
         val backupFolderPath = stringPreferencesKey("backup_folder_path")
         val backupFolderLabel = stringPreferencesKey("backup_folder_label")
+        val playbackResolutionMode = stringPreferencesKey("playback_resolution_mode")
+        val bufferProfile = stringPreferencesKey("buffer_profile")
+        val bufferStartMs = intPreferencesKey("buffer_start_ms")
+        val bufferMaxSec = intPreferencesKey("buffer_max_sec")
+        val autoBufferBoost = booleanPreferencesKey("auto_buffer_boost")
+        val serverTimeoutSeconds = intPreferencesKey("server_timeout_seconds")
+        val autoAudioLeveling = booleanPreferencesKey("auto_audio_leveling")
     }
 
     private fun safePrefsFlow(): Flow<Preferences> =
@@ -371,6 +399,13 @@ class PreferencesRepository(private val context: Context) {
             val dualSplitVal = (prefs[Keys.dualViewSplitPct] ?: 70).coerceIn(50, 90)
             val showHintsVal = prefs[Keys.showRemoteHints] ?: true
             val hintsOpacityVal = (prefs[Keys.remoteHintsOpacity] ?: 45).coerceIn(10, 100)
+            val resModeVal = prefs[Keys.playbackResolutionMode]?.takeIf { it in setOf("auto", "480", "720", "1080") } ?: "auto"
+            val bufProfileVal = prefs[Keys.bufferProfile]?.takeIf { it in setOf("fast", "balanced", "smooth", "custom") } ?: "balanced"
+            val bufStartVal = (prefs[Keys.bufferStartMs] ?: 1200).coerceIn(800, 4000)
+            val bufMaxSecVal = (prefs[Keys.bufferMaxSec] ?: 18).coerceIn(8, 40)
+            val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
+            val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
+            val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -429,6 +464,13 @@ class PreferencesRepository(private val context: Context) {
                 dualViewSplitPct = dualSplitVal,
                 showRemoteHints = showHintsVal,
                 remoteHintsOpacity = hintsOpacityVal,
+                playbackResolutionMode = resModeVal,
+                bufferProfile = bufProfileVal,
+                bufferStartMs = bufStartVal,
+                bufferMaxSec = bufMaxSecVal,
+                autoBufferBoost = autoBoostVal,
+                serverTimeoutSeconds = srvTimeoutVal,
+                autoAudioLeveling = autoLevelingVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -499,6 +541,13 @@ class PreferencesRepository(private val context: Context) {
             val dualSplitVal = (prefs[Keys.dualViewSplitPct] ?: 70).coerceIn(50, 90)
             val showHintsVal = prefs[Keys.showRemoteHints] ?: true
             val hintsOpacityVal = (prefs[Keys.remoteHintsOpacity] ?: 45).coerceIn(10, 100)
+            val resModeVal = prefs[Keys.playbackResolutionMode]?.takeIf { it in setOf("auto", "480", "720", "1080") } ?: "auto"
+            val bufProfileVal = prefs[Keys.bufferProfile]?.takeIf { it in setOf("fast", "balanced", "smooth", "custom") } ?: "balanced"
+            val bufStartVal = (prefs[Keys.bufferStartMs] ?: 1200).coerceIn(800, 4000)
+            val bufMaxSecVal = (prefs[Keys.bufferMaxSec] ?: 18).coerceIn(8, 40)
+            val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
+            val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
+            val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -560,6 +609,13 @@ class PreferencesRepository(private val context: Context) {
                 dualViewSplitPct = dualSplitVal,
                 showRemoteHints = showHintsVal,
                 remoteHintsOpacity = hintsOpacityVal,
+                playbackResolutionMode = resModeVal,
+                bufferProfile = bufProfileVal,
+                bufferStartMs = bufStartVal,
+                bufferMaxSec = bufMaxSecVal,
+                autoBufferBoost = autoBoostVal,
+                serverTimeoutSeconds = srvTimeoutVal,
+                autoAudioLeveling = autoLevelingVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -675,6 +731,13 @@ class PreferencesRepository(private val context: Context) {
         dualViewSplitPct: Int = 70,
         showRemoteHints: Boolean = true,
         remoteHintsOpacity: Int = 45,
+        playbackResolutionMode: String = "auto",
+        bufferProfile: String = "balanced",
+        bufferStartMs: Int = 1200,
+        bufferMaxSec: Int = 18,
+        autoBufferBoost: Boolean = true,
+        serverTimeoutSeconds: Int = 4,
+        autoAudioLeveling: Boolean = true,
         showHomeFavorites: Boolean,
         showHomeFrequent: Boolean,
         showHomeRecent: Boolean,
@@ -744,6 +807,13 @@ class PreferencesRepository(private val context: Context) {
             put("dualViewSplitPct", dualViewSplitPct.coerceIn(50, 90))
             put("showRemoteHints", showRemoteHints)
             put("remoteHintsOpacity", remoteHintsOpacity.coerceIn(10, 100))
+            put("playbackResolutionMode", playbackResolutionMode)
+            put("bufferProfile", bufferProfile)
+            put("bufferStartMs", bufferStartMs.coerceIn(800, 4000))
+            put("bufferMaxSec", bufferMaxSec.coerceIn(8, 40))
+            put("autoBufferBoost", autoBufferBoost)
+            put("serverTimeoutSeconds", serverTimeoutSeconds.coerceIn(1, 10))
+            put("autoAudioLeveling", autoAudioLeveling)
             put("showHomeFavorites", showHomeFavorites)
             put("showHomeFrequent", showHomeFrequent)
             put("showHomeRecent", showHomeRecent)
@@ -862,6 +932,13 @@ class PreferencesRepository(private val context: Context) {
                 dualViewSplitPct = if (sObj.has("dualViewSplitPct") && !sObj.isNull("dualViewSplitPct")) sObj.optInt("dualViewSplitPct", 70).coerceIn(50, 90) else null,
                 showRemoteHints = if (sObj.has("showRemoteHints") && !sObj.isNull("showRemoteHints")) sObj.optBoolean("showRemoteHints", true) else null,
                 remoteHintsOpacity = if (sObj.has("remoteHintsOpacity") && !sObj.isNull("remoteHintsOpacity")) sObj.optInt("remoteHintsOpacity", 45).coerceIn(10, 100) else null,
+                playbackResolutionMode = if (sObj.has("playbackResolutionMode")) sObj.optString("playbackResolutionMode").ifBlank { null } else null,
+                bufferProfile = if (sObj.has("bufferProfile")) sObj.optString("bufferProfile").ifBlank { null } else null,
+                bufferStartMs = if (sObj.has("bufferStartMs") && !sObj.isNull("bufferStartMs")) sObj.optInt("bufferStartMs", 1200).coerceIn(800, 4000) else null,
+                bufferMaxSec = if (sObj.has("bufferMaxSec") && !sObj.isNull("bufferMaxSec")) sObj.optInt("bufferMaxSec", 18).coerceIn(8, 40) else null,
+                autoBufferBoost = if (sObj.has("autoBufferBoost") && !sObj.isNull("autoBufferBoost")) sObj.optBoolean("autoBufferBoost", true) else null,
+                serverTimeoutSeconds = if (sObj.has("serverTimeoutSeconds") && !sObj.isNull("serverTimeoutSeconds")) sObj.optInt("serverTimeoutSeconds", 4).coerceIn(1, 10) else null,
+                autoAudioLeveling = if (sObj.has("autoAudioLeveling") && !sObj.isNull("autoAudioLeveling")) sObj.optBoolean("autoAudioLeveling", true) else null,
                 showHomeFavorites = if (sObj.has("showHomeFavorites")) sObj.optBoolean("showHomeFavorites", true) else null,
                 showHomeFrequent = if (sObj.has("showHomeFrequent")) sObj.optBoolean("showHomeFrequent", true) else null,
                 showHomeRecent = if (sObj.has("showHomeRecent")) sObj.optBoolean("showHomeRecent", true) else null,
@@ -1046,6 +1123,36 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveRemoteHintsOpacity(opacity: Int) {
         context.iptvDataStore.edit { it[Keys.remoteHintsOpacity] = opacity.coerceIn(10, 100) }
+    }
+
+    suspend fun savePlaybackResolutionMode(mode: String) {
+        val clean = if (mode in setOf("auto", "480", "720", "1080")) mode else "auto"
+        context.iptvDataStore.edit { it[Keys.playbackResolutionMode] = clean }
+    }
+
+    suspend fun saveBufferProfile(profile: String) {
+        val clean = if (profile in setOf("fast", "balanced", "smooth", "custom")) profile else "balanced"
+        context.iptvDataStore.edit { it[Keys.bufferProfile] = clean }
+    }
+
+    suspend fun saveBufferStartMs(ms: Int) {
+        context.iptvDataStore.edit { it[Keys.bufferStartMs] = ms.coerceIn(800, 4000) }
+    }
+
+    suspend fun saveBufferMaxSec(sec: Int) {
+        context.iptvDataStore.edit { it[Keys.bufferMaxSec] = sec.coerceIn(8, 40) }
+    }
+
+    suspend fun saveAutoBufferBoost(enabled: Boolean) {
+        context.iptvDataStore.edit { it[Keys.autoBufferBoost] = enabled }
+    }
+
+    suspend fun saveServerTimeoutSeconds(seconds: Int) {
+        context.iptvDataStore.edit { it[Keys.serverTimeoutSeconds] = seconds.coerceIn(1, 10) }
+    }
+
+    suspend fun saveAutoAudioLeveling(enabled: Boolean) {
+        context.iptvDataStore.edit { it[Keys.autoAudioLeveling] = enabled }
     }
 
     suspend fun loadShowHomeFavorites(): Boolean =
@@ -1480,6 +1587,24 @@ class PreferencesRepository(private val context: Context) {
                 if (c.statusReason != null) obj.put("statusReason", c.statusReason)
                 if (c.lastCheckedAt > 0L) obj.put("lastCheckedAt", c.lastCheckedAt)
             }
+            if (c.servers.isNotEmpty()) {
+                val running = CatalogData.buildRunningServers(c.servers)
+                if (running.isNotEmpty()) {
+                    val srvArr = JSONArray()
+                    for (srv in running) {
+                        val sObj = JSONObject()
+                        sObj.put("streamUrl", srv.streamUrl)
+                        sObj.put("playlistId", srv.playlistId)
+                        sObj.put("playlistName", srv.playlistName)
+                        if (srv.httpReferrer != null) sObj.put("httpReferrer", srv.httpReferrer)
+                        if (srv.userAgent != null) sObj.put("userAgent", srv.userAgent)
+                        sObj.put("status", srv.status.name)
+                        if (srv.latencyMs != null) sObj.put("latencyMs", srv.latencyMs)
+                        srvArr.put(sObj)
+                    }
+                    obj.put("servers", srvArr)
+                }
+            }
             arr.put(obj)
         }
         return arr
@@ -1502,6 +1627,31 @@ class PreferencesRepository(private val context: Context) {
             val status = ChannelStatus.entries.firstOrNull { it.name == statusStr } ?: ChannelStatus.UNTESTED
             val latency = if (obj.has("latencyMs") && !obj.isNull("latencyMs")) obj.optLong("latencyMs") else null
             val lastChecked = if (obj.has("lastCheckedAt") && !obj.isNull("lastCheckedAt")) obj.optLong("lastCheckedAt", 0L) else 0L
+            val srvArr = obj.optJSONArray("servers")
+            val servers = if (srvArr != null && srvArr.length() > 0) {
+                val parsedSrvs = ArrayList<ChannelServer>(srvArr.length())
+                for (j in 0 until srvArr.length()) {
+                    val sObj = srvArr.optJSONObject(j) ?: continue
+                    val sUrl = sObj.optString("streamUrl")
+                    if (!isSafeHttpUrl(sUrl)) continue
+                    val sStatusStr = sObj.optString("status")
+                    val sStatus = ChannelStatus.entries.firstOrNull { it.name == sStatusStr } ?: ChannelStatus.UNTESTED
+                    if (sStatus != ChannelStatus.WORKING) continue
+                    val sLat = if (sObj.has("latencyMs") && !sObj.isNull("latencyMs")) sObj.optLong("latencyMs") else null
+                    parsedSrvs.add(
+                        ChannelServer(
+                            streamUrl = sUrl,
+                            playlistId = sObj.optString("playlistId"),
+                            playlistName = sObj.optString("playlistName"),
+                            httpReferrer = sObj.optString("httpReferrer").ifBlank { null },
+                            userAgent = sObj.optString("userAgent").ifBlank { null },
+                            status = sStatus,
+                            latencyMs = sLat
+                        )
+                    )
+                }
+                CatalogData.buildRunningServers(parsedSrvs)
+            } else emptyList()
             out.add(
                 IptvChannel(
                     id = obj.optString("id"),
@@ -1521,7 +1671,8 @@ class PreferencesRepository(private val context: Context) {
                     status = status,
                     latencyMs = latency,
                     statusReason = obj.optString("statusReason").ifBlank { null },
-                    lastCheckedAt = lastChecked
+                    lastCheckedAt = lastChecked,
+                    servers = servers
                 )
             )
         }

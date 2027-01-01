@@ -44,6 +44,13 @@ internal data class BackupAppSnapshot(
     val dualViewSplitPct: Int = 70,
     val showRemoteHints: Boolean = true,
     val remoteHintsOpacity: Int = 45,
+    val playbackResolutionMode: String = "auto",
+    val bufferProfile: String = "balanced",
+    val bufferStartMs: Int = 1200,
+    val bufferMaxSec: Int = 18,
+    val autoBufferBoost: Boolean = true,
+    val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -108,6 +115,13 @@ internal suspend fun exportFullAppBackup(
             dualViewSplitPct = snapshot.dualViewSplitPct,
             showRemoteHints = snapshot.showRemoteHints,
             remoteHintsOpacity = snapshot.remoteHintsOpacity,
+            playbackResolutionMode = snapshot.playbackResolutionMode,
+            bufferProfile = snapshot.bufferProfile,
+            bufferStartMs = snapshot.bufferStartMs,
+            bufferMaxSec = snapshot.bufferMaxSec,
+            autoBufferBoost = snapshot.autoBufferBoost,
+            serverTimeoutSeconds = snapshot.serverTimeoutSeconds,
+            autoAudioLeveling = snapshot.autoAudioLeveling,
             showHomeFavorites = snapshot.showHomeFavorites,
             showHomeFrequent = snapshot.showHomeFrequent,
             showHomeRecent = snapshot.showHomeRecent,
@@ -256,6 +270,13 @@ internal suspend fun restoreFullAppBackup(
     val nextDualViewSplitPct = s?.dualViewSplitPct?.coerceIn(50, 90) ?: current.dualViewSplitPct
     val nextShowRemoteHints = s?.showRemoteHints ?: current.showRemoteHints
     val nextRemoteHintsOpacity = s?.remoteHintsOpacity?.coerceIn(10, 100) ?: current.remoteHintsOpacity
+    val nextPlaybackResolutionMode = s?.playbackResolutionMode?.takeIf { it in setOf("auto", "480", "720", "1080") } ?: current.playbackResolutionMode
+    val nextBufferProfile = s?.bufferProfile?.takeIf { it in setOf("fast", "balanced", "smooth", "custom") } ?: current.bufferProfile
+    val nextBufferStartMs = s?.bufferStartMs?.coerceIn(800, 4000) ?: current.bufferStartMs
+    val nextBufferMaxSec = s?.bufferMaxSec?.coerceIn(8, 40) ?: current.bufferMaxSec
+    val nextAutoBufferBoost = s?.autoBufferBoost ?: current.autoBufferBoost
+    val nextServerTimeoutSeconds = s?.serverTimeoutSeconds?.coerceIn(1, 10) ?: current.serverTimeoutSeconds
+    val nextAutoAudioLeveling = s?.autoAudioLeveling ?: current.autoAudioLeveling
     val nextShowFav = s?.showHomeFavorites ?: current.showHomeFavorites
     val nextShowFreq = s?.showHomeFrequent ?: current.showHomeFrequent
     val nextShowRec = s?.showHomeRecent ?: current.showHomeRecent
@@ -344,6 +365,13 @@ internal suspend fun restoreFullAppBackup(
         prefsRepo.saveDualViewSplitPct(nextDualViewSplitPct)
         prefsRepo.saveShowRemoteHints(nextShowRemoteHints)
         prefsRepo.saveRemoteHintsOpacity(nextRemoteHintsOpacity)
+        prefsRepo.savePlaybackResolutionMode(nextPlaybackResolutionMode)
+        prefsRepo.saveBufferProfile(nextBufferProfile)
+        prefsRepo.saveBufferStartMs(nextBufferStartMs)
+        prefsRepo.saveBufferMaxSec(nextBufferMaxSec)
+        prefsRepo.saveAutoBufferBoost(nextAutoBufferBoost)
+        prefsRepo.saveServerTimeoutSeconds(nextServerTimeoutSeconds)
+        prefsRepo.saveAutoAudioLeveling(nextAutoAudioLeveling)
         prefsRepo.saveShowHomeFavorites(nextShowFav)
         prefsRepo.saveShowHomeFrequent(nextShowFreq)
         prefsRepo.saveShowHomeRecent(nextShowRec)
@@ -404,6 +432,13 @@ internal suspend fun restoreFullAppBackup(
         dualViewSplitPct = nextDualViewSplitPct,
         showRemoteHints = nextShowRemoteHints,
         remoteHintsOpacity = nextRemoteHintsOpacity,
+        playbackResolutionMode = nextPlaybackResolutionMode,
+        bufferProfile = nextBufferProfile,
+        bufferStartMs = nextBufferStartMs,
+        bufferMaxSec = nextBufferMaxSec,
+        autoBufferBoost = nextAutoBufferBoost,
+        serverTimeoutSeconds = nextServerTimeoutSeconds,
+        autoAudioLeveling = nextAutoAudioLeveling,
         showHomeFavorites = nextShowFav,
         showHomeFrequent = nextShowFreq,
         showHomeRecent = nextShowRec,

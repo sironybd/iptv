@@ -430,10 +430,31 @@ object CatalogData {
         )
     }
 
+    fun buildRunningServers(candidates: List<ChannelServer>): List<ChannelServer> {
+        val byNormUrl = LinkedHashMap<String, ChannelServer>()
+        for (srv in candidates) {
+            if (srv.status != ChannelStatus.WORKING) continue
+            val norm = normalizeStreamUrl(srv.streamUrl)
+            if (norm.isBlank()) continue
+            val existing = byNormUrl[norm]
+            if (existing == null) {
+                byNormUrl[norm] = srv
+            } else {
+                val srvLat = srv.latencyMs ?: Long.MAX_VALUE
+                val exLat = existing.latencyMs ?: Long.MAX_VALUE
+                if (srvLat < exLat) byNormUrl[norm] = srv
+            }
+        }
+        return byNormUrl.values
+            .sortedBy { it.latencyMs ?: Long.MAX_VALUE }
+            .take(5)
+    }
+
     /**
      * Removes duplicate channels across playlists (by normalized stream URL and normalized name).
-     * Keeps the fastest working copy, preferring logos, EPG IDs, and favorites.
-     * Favorited channels are always preserved even when offline or unreachable.
+     * Exact same stream URLs merge as duplicates; distinct WORKING URLs sharing the same
+     * channel name combine into that single channel (sorted fastest-first, max 5 servers).
+     * Non-running servers never count as extra servers. Favorited channels are preserved.
      */
     fun dedupeChannels(list: List<IptvChannel>, favIds: Set<String>): Pair<List<IptvChannel>, Int> {
         val byUrl = LinkedHashMap<String, IptvChannel>()
@@ -456,13 +477,37 @@ object CatalogData {
         val out = ArrayList<IptvChannel>(byUrl.size)
         val idxByStem = HashMap<String, Int>()
         val bestByStem = HashMap<String, IptvChannel>()
+        val serversByStem = HashMap<String, MutableList<ChannelServer>>()
+
+        fun collectChannelServers(ch: IptvChannel, bucket: MutableList<ChannelServer>) {
+            bucket.add(
+                ChannelServer(
+                    streamUrl = ch.streamUrl,
+                    playlistId = ch.playlistId,
+                    playlistName = ch.playlistName,
+                    httpReferrer = ch.httpReferrer,
+                    userAgent = ch.userAgent,
+                    status = ch.status,
+                    latencyMs = ch.latencyMs
+                )
+            )
+            for (srv in ch.servers) {
+                bucket.add(srv)
+            }
+        }
 
         for (ch in byUrl.values) {
             val stem = normalizeChannelStem(ch.name)
             if (stem.length < 3) {
-                out.add(ch)
+                val running = buildRunningServers(
+                    mutableListOf<ChannelServer>().also { collectChannelServers(ch, it) }
+                )
+                out.add(if (running.isNotEmpty()) ch.copy(servers = running) else ch.copy(servers = emptyList()))
                 continue
             }
+            val bucket = serversByStem.getOrPut(stem) { ArrayList() }
+            collectChannelServers(ch, bucket)
+
             val existing = bestByStem[stem]
             if (existing == null) {
                 bestByStem[stem] = ch
@@ -478,19 +523,49 @@ object CatalogData {
                     out.add(ch)
                 }
                 chFav && !exFav -> {
-                    // Always keep the favorited channel (preserving its ID and URL)
-                    bestByStem[stem] = ch
+                    val upgraded = mergeFavoriteMetadata(ch, existing)
+                    bestByStem[stem] = upgraded
                     val idx = idxByStem[stem]
-                    if (idx != null) out[idx] = ch
+                    if (idx != null) out[idx] = upgraded
                 }
                 exFav && !chFav -> {
-                    // Never drop an existing favorited channel even when offline
+                    val upgraded = mergeFavoriteMetadata(existing, ch)
+                    bestByStem[stem] = upgraded
+                    val idx = idxByStem[stem]
+                    if (idx != null) out[idx] = upgraded
                 }
                 qualityScore(ch, favIds) > qualityScore(existing, favIds) -> {
                     bestByStem[stem] = ch
                     val idx = idxByStem[stem]
                     if (idx != null) out[idx] = ch
                 }
+            }
+        }
+
+        // Attach sorted running-only (max 5) unique server list to every deduplicated channel
+        for (i in out.indices) {
+            val ch = out[i]
+            val stem = normalizeChannelStem(ch.name)
+            val bucket = serversByStem[stem] ?: continue
+            val running = buildRunningServers(bucket)
+            if (running.isNotEmpty()) {
+                val primary = running.first()
+                out[i] = if (favIds.contains(ch.id)) {
+                    ch.copy(servers = running)
+                } else {
+                    ch.copy(
+                        streamUrl = primary.streamUrl,
+                        playlistId = primary.playlistId,
+                        playlistName = primary.playlistName,
+                        httpReferrer = primary.httpReferrer,
+                        userAgent = primary.userAgent,
+                        status = ChannelStatus.WORKING,
+                        latencyMs = primary.latencyMs ?: ch.latencyMs,
+                        servers = running
+                    )
+                }
+            } else if (ch.servers.isNotEmpty()) {
+                out[i] = ch.copy(servers = emptyList())
             }
         }
 

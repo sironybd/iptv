@@ -3,6 +3,7 @@ import {
   ALL_LANGUAGES_SENTINEL,
   DEFAULT_PLAYLISTS,
   MAX_RECENT_DISPLAY,
+  buildRunningChannelServers,
   dedupeChannels,
   extractPlaylistLinks,
   getAvailableCategories,
@@ -15,11 +16,13 @@ import {
 } from '../data/defaultPlaylists';
 import type {
   AutoDeleteDays,
+  BufferProfile,
   ChannelStatus,
   EpgMap,
   IptvChannel,
   IptvPlaylist,
   MaxLatencyOption,
+  PlaybackResolutionMode,
   PlaylistScope,
   ScanMode,
   PlayerStep2Mode,
@@ -54,6 +57,13 @@ const STORAGE = {
   dualViewSplitPct: 'iptv_dual_view_split_pct_v1',
   showRemoteHints: 'iptv_show_remote_hints_v1',
   remoteHintsOpacity: 'iptv_remote_hints_opacity_v1',
+  playbackResolutionMode: 'iptv_playback_resolution_mode_v1',
+  bufferProfile: 'iptv_buffer_profile_v1',
+  bufferStartMs: 'iptv_buffer_start_ms_v1',
+  bufferMaxSec: 'iptv_buffer_max_sec_v1',
+  autoBufferBoost: 'iptv_auto_buffer_boost_v1',
+  serverTimeoutSeconds: 'iptv_server_timeout_seconds_v1',
+  autoAudioLeveling: 'iptv_auto_audio_leveling_v1',
   showHomeFavorites: 'iptv_show_home_favorites_v1',
   showHomeFrequent: 'iptv_show_home_frequent_v1',
   showHomeRecent: 'iptv_show_home_recent_v1',
@@ -139,6 +149,10 @@ async function idbSet(key: string, value: unknown): Promise<void> {
 }
 
 function compactChannelForLocalStorage(ch: IptvChannel): IptvChannel {
+  const runningServers =
+    Array.isArray(ch.servers) && ch.servers.length > 0
+      ? buildRunningChannelServers(ch.servers)
+      : [];
   return {
     id: ch.id,
     playlistId: ch.playlistId,
@@ -157,6 +171,7 @@ function compactChannelForLocalStorage(ch: IptvChannel): IptvChannel {
     status: ch.status,
     latencyMs: ch.latencyMs,
     lastCheckedAt: ch.lastCheckedAt,
+    servers: runningServers.length > 0 ? runningServers : undefined,
   };
 }
 
@@ -359,6 +374,50 @@ export function useIptvStore() {
     const clean = Number.isFinite(opacity) ? Math.min(100, Math.max(10, Math.round(opacity))) : 45;
     setRemoteHintsOpacityState(clean);
   }, []);
+  const [playbackResolutionMode, setPlaybackResolutionModeState] = useState<PlaybackResolutionMode>(() => {
+    const saved = readJson<string>(STORAGE.playbackResolutionMode, 'auto');
+    return saved === '480' || saved === '720' || saved === '1080' ? saved : 'auto';
+  });
+  const setPlaybackResolutionMode = useCallback((mode: PlaybackResolutionMode) => {
+    setPlaybackResolutionModeState(mode === '480' || mode === '720' || mode === '1080' ? mode : 'auto');
+  }, []);
+  const [bufferProfile, setBufferProfileState] = useState<BufferProfile>(() => {
+    const saved = readJson<string>(STORAGE.bufferProfile, 'balanced');
+    return saved === 'fast' || saved === 'smooth' || saved === 'custom' ? saved : 'balanced';
+  });
+  const setBufferProfile = useCallback((profile: BufferProfile) => {
+    setBufferProfileState(profile === 'fast' || profile === 'smooth' || profile === 'custom' ? profile : 'balanced');
+  }, []);
+  const [bufferStartMs, setBufferStartMsState] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE.bufferStartMs, 1200);
+    return Number.isFinite(saved) ? Math.min(4000, Math.max(800, Math.round(saved))) : 1200;
+  });
+  const setBufferStartMs = useCallback((ms: number) => {
+    const clean = Number.isFinite(ms) ? Math.min(4000, Math.max(800, Math.round(ms))) : 1200;
+    setBufferStartMsState(clean);
+  }, []);
+  const [bufferMaxSec, setBufferMaxSecState] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE.bufferMaxSec, 18);
+    return Number.isFinite(saved) ? Math.min(40, Math.max(8, Math.round(saved))) : 18;
+  });
+  const setBufferMaxSec = useCallback((sec: number) => {
+    const clean = Number.isFinite(sec) ? Math.min(40, Math.max(8, Math.round(sec))) : 18;
+    setBufferMaxSecState(clean);
+  }, []);
+  const [autoBufferBoost, setAutoBufferBoost] = useState<boolean>(() =>
+    readJson<boolean>(STORAGE.autoBufferBoost, true)
+  );
+  const [serverTimeoutSeconds, setServerTimeoutSecondsState] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE.serverTimeoutSeconds, 4);
+    return Number.isFinite(saved) ? Math.min(10, Math.max(1, Math.round(saved))) : 4;
+  });
+  const setServerTimeoutSeconds = useCallback((sec: number) => {
+    const clean = Number.isFinite(sec) ? Math.min(10, Math.max(1, Math.round(sec))) : 4;
+    setServerTimeoutSecondsState(clean);
+  }, []);
+  const [autoAudioLeveling, setAutoAudioLeveling] = useState<boolean>(() =>
+    readJson<boolean>(STORAGE.autoAudioLeveling, true)
+  );
   const [showHomeFavorites, setShowHomeFavorites] = useState<boolean>(() =>
     readJson<boolean>(STORAGE.showHomeFavorites, true)
   );
@@ -661,6 +720,13 @@ export function useIptvStore() {
     () => writeJson(STORAGE.remoteHintsOpacity, remoteHintsOpacity),
     [remoteHintsOpacity]
   );
+  useEffect(() => writeJson(STORAGE.playbackResolutionMode, playbackResolutionMode), [playbackResolutionMode]);
+  useEffect(() => writeJson(STORAGE.bufferProfile, bufferProfile), [bufferProfile]);
+  useEffect(() => writeJson(STORAGE.bufferStartMs, bufferStartMs), [bufferStartMs]);
+  useEffect(() => writeJson(STORAGE.bufferMaxSec, bufferMaxSec), [bufferMaxSec]);
+  useEffect(() => writeJson(STORAGE.autoBufferBoost, autoBufferBoost), [autoBufferBoost]);
+  useEffect(() => writeJson(STORAGE.serverTimeoutSeconds, serverTimeoutSeconds), [serverTimeoutSeconds]);
+  useEffect(() => writeJson(STORAGE.autoAudioLeveling, autoAudioLeveling), [autoAudioLeveling]);
   useEffect(() => writeJson(STORAGE.showHomeFavorites, showHomeFavorites), [showHomeFavorites]);
   useEffect(() => writeJson(STORAGE.showHomeFrequent, showHomeFrequent), [showHomeFrequent]);
   useEffect(() => writeJson(STORAGE.showHomeRecent, showHomeRecent), [showHomeRecent]);
@@ -763,7 +829,8 @@ export function useIptvStore() {
     async (
       targetChannels: IptvChannel[],
       scope: PlaylistScope,
-      onProgress: (p: ScanProgress) => void
+      onProgress: (p: ScanProgress) => void,
+      fullPool?: IptvChannel[]
     ) => {
       const setTargetChannels = scope === 'incognito' ? setIncChannels : setChannels;
       const setTargetPlaylists = scope === 'incognito' ? setIncPlaylists : setPlaylists;
@@ -799,6 +866,7 @@ export function useIptvStore() {
         string,
         { status: ChannelStatus; latencyMs: number | null; reason?: string }
       >();
+      let poolState = fullPool;
 
       onProgress({
         active: true,
@@ -825,6 +893,34 @@ export function useIptvStore() {
         checked += batchUpdates.length;
 
         const activeFavs = scope === 'incognito' ? incFavoritesRef.current : favoritesRef.current;
+        if (poolState) {
+          poolState = poolState.map((ch) => {
+            const match = resultMap.get(ch.streamUrl);
+            if (!match) return ch;
+            return {
+              ...ch,
+              status: match.status,
+              latencyMs: match.latencyMs,
+              statusReason: match.reason,
+              lastCheckedAt: now,
+            };
+          });
+          const { unique, removed } = dedupeChannels(poolState, activeFavs);
+          setTargetChannels(unique);
+          setTargetPlaylists((pls) => recomputePlaylistCounts(pls, unique));
+          onProgress({
+            active: true,
+            phase: 'probing',
+            label:
+              removed > 0
+                ? `Checking streams… ${workingUnique} working · ${removed} duplicates removed`
+                : `Checking streams… ${workingUnique} working so far`,
+            checked: Math.min(checked, total),
+            total,
+            workingFound: workingUnique,
+          });
+          return;
+        }
         setTargetChannels((prev) => {
           const updated = prev.map((ch) => {
             const match = resultMap.get(ch.streamUrl);
@@ -1036,7 +1132,14 @@ export function useIptvStore() {
           hydratedIds.add(favId);
         }
       }
-      const { unique: deduped } = dedupeChannels([...hydrated, ...preservedFavs], activeFavs);
+      const urlSeen = new Set<string>();
+      const urlUniquePool = [...hydrated, ...preservedFavs].filter((c) => {
+        const norm = normalizeStreamUrl(c.streamUrl);
+        if (!norm || urlSeen.has(norm)) return false;
+        urlSeen.add(norm);
+        return true;
+      });
+      const { unique: deduped } = dedupeChannels(urlUniquePool, activeFavs);
 
       setTargetChannels(deduped);
       setTargetPlaylists((prev) => recomputePlaylistCounts(prev, deduped));
@@ -1046,8 +1149,8 @@ export function useIptvStore() {
         void fetchEpgUrls(epgUrlsToFetch, scope);
       }
 
-      const toProbe = deduped.filter((c) => replacedIds.has(c.playlistId));
-      await probeChannels(toProbe, scope, setProgress);
+      const toProbe = urlUniquePool.filter((c) => replacedIds.has(c.playlistId));
+      await probeChannels(toProbe, scope, setProgress, urlUniquePool);
       if (scope === 'standard' && !onlyIds) {
         setLastScanAt(Date.now());
       }
@@ -2052,6 +2155,13 @@ export function useIptvStore() {
             dualViewSplitPct,
             showRemoteHints,
             remoteHintsOpacity,
+            playbackResolutionMode,
+            bufferProfile,
+            bufferStartMs,
+            bufferMaxSec,
+            autoBufferBoost,
+            serverTimeoutSeconds,
+            autoAudioLeveling,
             showHomeFavorites,
             showHomeFrequent,
             showHomeRecent,
@@ -2081,6 +2191,11 @@ export function useIptvStore() {
       );
     },
     [
+      autoAudioLeveling,
+      autoBufferBoost,
+      bufferMaxSec,
+      bufferProfile,
+      bufferStartMs,
       channelSyncOffsets,
       channels,
       customBrandRowsEnabled,
@@ -2101,6 +2216,7 @@ export function useIptvStore() {
       incWatchCounts,
       lastScanAt,
       maxLatencyMs,
+      playbackResolutionMode,
       playerControlsTimeoutSeconds,
       playerStripNavMode,
       dualViewSplitPct,
@@ -2118,6 +2234,7 @@ export function useIptvStore() {
       scanIntervalDays,
       scanMode,
       selectedLanguages,
+      serverTimeoutSeconds,
       showHomeCategories,
       showHomeFavorites,
       showHomeFrequent,
@@ -2164,6 +2281,14 @@ export function useIptvStore() {
           const obj = item as Partial<IptvChannel>;
           if (!obj.streamUrl || !isValidHttpUrl(obj.streamUrl)) return null;
           const name = (obj.name ?? '').trim() || 'Channel';
+          const rawServers = Array.isArray(obj.servers)
+            ? buildRunningChannelServers(
+                obj.servers
+                  .filter((s): s is NonNullable<IptvChannel['servers']>[number] =>
+                    Boolean(s && typeof s === 'object' && typeof s.streamUrl === 'string' && isValidHttpUrl(s.streamUrl) && s.status === 'working')
+                  )
+              )
+            : [];
           return {
             id: (obj.id ?? '').trim() || makeChannelId(`restored-${targetScope}`, obj.streamUrl, name),
             playlistId: (obj.playlistId ?? '').trim() || `restored-${targetScope}`,
@@ -2185,6 +2310,7 @@ export function useIptvStore() {
                 : 'working',
             latencyMs: typeof obj.latencyMs === 'number' ? obj.latencyMs : null,
             lastCheckedAt: typeof obj.lastCheckedAt === 'number' ? obj.lastCheckedAt : undefined,
+            servers: rawServers.length > 0 ? rawServers : undefined,
           };
         };
 
@@ -2501,6 +2627,37 @@ export function useIptvStore() {
           if (typeof rawSettings.remoteHintsOpacity === 'number') {
             setRemoteHintsOpacity(rawSettings.remoteHintsOpacity);
           }
+          if (
+            rawSettings.playbackResolutionMode === 'auto' ||
+            rawSettings.playbackResolutionMode === '480' ||
+            rawSettings.playbackResolutionMode === '720' ||
+            rawSettings.playbackResolutionMode === '1080'
+          ) {
+            setPlaybackResolutionMode(rawSettings.playbackResolutionMode);
+          }
+          if (
+            rawSettings.bufferProfile === 'fast' ||
+            rawSettings.bufferProfile === 'balanced' ||
+            rawSettings.bufferProfile === 'smooth' ||
+            rawSettings.bufferProfile === 'custom'
+          ) {
+            setBufferProfile(rawSettings.bufferProfile);
+          }
+          if (typeof rawSettings.bufferStartMs === 'number') {
+            setBufferStartMs(rawSettings.bufferStartMs);
+          }
+          if (typeof rawSettings.bufferMaxSec === 'number') {
+            setBufferMaxSec(rawSettings.bufferMaxSec);
+          }
+          if (typeof rawSettings.autoBufferBoost === 'boolean') {
+            setAutoBufferBoost(rawSettings.autoBufferBoost);
+          }
+          if (typeof rawSettings.serverTimeoutSeconds === 'number') {
+            setServerTimeoutSeconds(rawSettings.serverTimeoutSeconds);
+          }
+          if (typeof rawSettings.autoAudioLeveling === 'boolean') {
+            setAutoAudioLeveling(rawSettings.autoAudioLeveling);
+          }
           if (typeof rawSettings.showHomeFavorites === 'boolean') {
             setShowHomeFavorites(rawSettings.showHomeFavorites);
           }
@@ -2666,6 +2823,20 @@ export function useIptvStore() {
     setShowRemoteHints,
     remoteHintsOpacity,
     setRemoteHintsOpacity,
+    playbackResolutionMode,
+    setPlaybackResolutionMode,
+    bufferProfile,
+    setBufferProfile,
+    bufferStartMs,
+    setBufferStartMs,
+    bufferMaxSec,
+    setBufferMaxSec,
+    autoBufferBoost,
+    setAutoBufferBoost,
+    serverTimeoutSeconds,
+    setServerTimeoutSeconds,
+    autoAudioLeveling,
+    setAutoAudioLeveling,
     showHomeFavorites,
     setShowHomeFavorites,
     showHomeFrequent,

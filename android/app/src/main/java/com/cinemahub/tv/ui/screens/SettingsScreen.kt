@@ -84,6 +84,13 @@ fun SettingsScreen(
     dualViewSplitPct: Int = 70,
     showRemoteHints: Boolean = true,
     remoteHintsOpacity: Int = 45,
+    playbackResolutionMode: String = "auto",
+    bufferProfile: String = "balanced",
+    bufferStartMs: Int = 1200,
+    bufferMaxSec: Int = 18,
+    autoBufferBoost: Boolean = true,
+    serverTimeoutSeconds: Int = 4,
+    autoAudioLeveling: Boolean = true,
     showHomeFavorites: Boolean,
     showHomeFrequent: Boolean,
     showHomeRecent: Boolean,
@@ -131,6 +138,13 @@ fun SettingsScreen(
     onSetDualViewSplitPct: (Int) -> Unit = {},
     onSetShowRemoteHints: (Boolean) -> Unit = {},
     onSetRemoteHintsOpacity: (Int) -> Unit = {},
+    onSelectPlaybackResolutionMode: (String) -> Unit = {},
+    onSelectBufferProfile: (String) -> Unit = {},
+    onSetBufferStartMs: (Int) -> Unit = {},
+    onSetBufferMaxSec: (Int) -> Unit = {},
+    onSetAutoBufferBoost: (Boolean) -> Unit = {},
+    onSelectServerTimeoutSeconds: (Int) -> Unit = {},
+    onSetAutoAudioLeveling: (Boolean) -> Unit = {},
     onToggleHomeFavorites: () -> Unit,
     onToggleHomeFrequent: () -> Unit,
     onToggleHomeRecent: () -> Unit,
@@ -1059,6 +1073,274 @@ fun SettingsScreen(
                     fontSize = 11.5.sp,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            val safeStartMs = bufferStartMs.coerceIn(800, 4000)
+            val safeMaxSec = bufferMaxSec.coerceIn(8, 40)
+            val safeSrvTimeout = serverTimeoutSeconds.coerceIn(1, 10)
+            val startSecLabel = String.format(Locale.US, "%.1fs", safeStartMs / 1000f)
+
+            SettingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Playback Buffering & Network",
+                        color = CinemaText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "$startSecLabel start · ${safeMaxSec}s max",
+                        color = Color(0xFFFFB4B8),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Text(
+                    text = "Quick presets or manual second pickers up to 40s for weak streams. Applies across all single-screen channels.",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SettingDivider()
+                Text(text = "Buffer preset", color = CinemaMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = "Fast (1.0s / 12s)",
+                        primary = bufferProfile == "fast",
+                        compact = true,
+                        onClick = {
+                            onSelectBufferProfile("fast")
+                            onSetBufferStartMs(1000)
+                            onSetBufferMaxSec(12)
+                        }
+                    )
+                    TvActionButton(
+                        label = "Balanced (1.2s / 18s)",
+                        primary = bufferProfile == "balanced",
+                        compact = true,
+                        onClick = {
+                            onSelectBufferProfile("balanced")
+                            onSetBufferStartMs(1200)
+                            onSetBufferMaxSec(18)
+                        }
+                    )
+                    TvActionButton(
+                        label = "Smooth (2.5s / 28s)",
+                        primary = bufferProfile == "smooth",
+                        compact = true,
+                        onClick = {
+                            onSelectBufferProfile("smooth")
+                            onSetBufferStartMs(2500)
+                            onSetBufferMaxSec(28)
+                        }
+                    )
+                    TvActionButton(
+                        label = "Custom",
+                        primary = bufferProfile == "custom",
+                        compact = true,
+                        onClick = { onSelectBufferProfile("custom") }
+                    )
+                }
+
+                SettingDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Start Delay (0.8s – 4.0s)", color = CinemaText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(text = "How much video preloads before playback starts.", color = CinemaMuted, fontSize = 11.sp)
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TvActionButton(
+                            label = "-0.2s",
+                            compact = true,
+                            onClick = {
+                                val next = (safeStartMs - 200).coerceIn(800, 4000)
+                                onSelectBufferProfile("custom")
+                                onSetBufferStartMs(next)
+                            }
+                        )
+                        Text(
+                            text = startSecLabel,
+                            color = CinemaText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        TvActionButton(
+                            label = "+0.2s",
+                            compact = true,
+                            onClick = {
+                                val next = (safeStartMs + 200).coerceIn(800, 4000)
+                                onSelectBufferProfile("custom")
+                                onSetBufferStartMs(next)
+                            }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Max Buffer (8s – 40s)", color = CinemaText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(text = "Total buffered ahead in seconds during unstable network.", color = CinemaMuted, fontSize = 11.sp)
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TvActionButton(
+                            label = "-2s",
+                            compact = true,
+                            onClick = {
+                                val next = (safeMaxSec - 2).coerceIn(8, 40)
+                                onSelectBufferProfile("custom")
+                                onSetBufferMaxSec(next)
+                            }
+                        )
+                        Text(
+                            text = "${safeMaxSec}s",
+                            color = CinemaText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        TvActionButton(
+                            label = "+2s",
+                            compact = true,
+                            onClick = {
+                                val next = (safeMaxSec + 2).coerceIn(8, 40)
+                                onSelectBufferProfile("custom")
+                                onSetBufferMaxSec(next)
+                            }
+                        )
+                    }
+                }
+
+                SettingDivider()
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = if (autoBufferBoost) "Auto-expand on stalls: ON" else "Auto-expand on stalls: OFF",
+                        primary = autoBufferBoost,
+                        compact = true,
+                        onClick = { onSetAutoBufferBoost(!autoBufferBoost) }
+                    )
+                }
+
+                SettingDivider()
+                Text(
+                    text = "Server wait timeout · ${safeSrvTimeout}s before switching to backup server",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    (1..10).forEach { sec ->
+                        TvActionButton(
+                            label = "${sec}s",
+                            primary = safeSrvTimeout == sec,
+                            compact = true,
+                            onClick = { onSelectServerTimeoutSeconds(sec) }
+                        )
+                    }
+                }
+
+                SettingDivider()
+                Text(
+                    text = "Default Video Resolution",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "auto" to "Auto (Smart 720p→1080p)",
+                        "480" to "480p",
+                        "720" to "720p",
+                        "1080" to "1080p"
+                    ).forEach { (mode, label) ->
+                        TvActionButton(
+                            label = label,
+                            primary = playbackResolutionMode == mode,
+                            compact = true,
+                            onClick = { onSelectPlaybackResolutionMode(mode) }
+                        )
+                    }
+                }
+            }
+
+            SettingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Auto Audio Leveling",
+                        color = CinemaText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (autoAudioLeveling) "On (Balanced)" else "Off",
+                        color = if (autoAudioLeveling) Color(0xFF4ADE80) else CinemaMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = "Balances loudness differences between channels automatically so quiet dialogue stays clear without sudden volume spikes.",
+                    color = CinemaMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvActionButton(
+                        label = "On (Balanced TV Leveling)",
+                        primary = autoAudioLeveling,
+                        compact = true,
+                        onClick = { onSetAutoAudioLeveling(true) }
+                    )
+                    TvActionButton(
+                        label = "Off",
+                        primary = !autoAudioLeveling,
+                        compact = true,
+                        onClick = { onSetAutoAudioLeveling(false) }
+                    )
+                }
             }
 
             SettingCard {
