@@ -49,6 +49,7 @@ data class StartupData(
     val bufferMaxSec: Int = 18,
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -111,6 +112,7 @@ data class FastBootData(
     val bufferMaxSec: Int = 18,
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -173,6 +175,7 @@ data class FullBackupSettings(
     val bufferMaxSec: Int? = null,
     val autoBufferBoost: Boolean? = null,
     val serverTimeoutSeconds: Int? = null,
+    val autoAudioLeveling: Boolean? = null,
     val showHomeFavorites: Boolean?,
     val showHomeFrequent: Boolean?,
     val showHomeRecent: Boolean?,
@@ -273,6 +276,7 @@ class PreferencesRepository(private val context: Context) {
         val bufferMaxSec = intPreferencesKey("buffer_max_sec")
         val autoBufferBoost = booleanPreferencesKey("auto_buffer_boost")
         val serverTimeoutSeconds = intPreferencesKey("server_timeout_seconds")
+        val autoAudioLeveling = booleanPreferencesKey("auto_audio_leveling")
     }
 
     private fun safePrefsFlow(): Flow<Preferences> =
@@ -401,6 +405,7 @@ class PreferencesRepository(private val context: Context) {
             val bufMaxSecVal = (prefs[Keys.bufferMaxSec] ?: 18).coerceIn(8, 40)
             val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
             val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
+            val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -465,6 +470,7 @@ class PreferencesRepository(private val context: Context) {
                 bufferMaxSec = bufMaxSecVal,
                 autoBufferBoost = autoBoostVal,
                 serverTimeoutSeconds = srvTimeoutVal,
+                autoAudioLeveling = autoLevelingVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -541,6 +547,7 @@ class PreferencesRepository(private val context: Context) {
             val bufMaxSecVal = (prefs[Keys.bufferMaxSec] ?: 18).coerceIn(8, 40)
             val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
             val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
+            val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -608,6 +615,7 @@ class PreferencesRepository(private val context: Context) {
                 bufferMaxSec = bufMaxSecVal,
                 autoBufferBoost = autoBoostVal,
                 serverTimeoutSeconds = srvTimeoutVal,
+                autoAudioLeveling = autoLevelingVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -729,6 +737,7 @@ class PreferencesRepository(private val context: Context) {
         bufferMaxSec: Int = 18,
         autoBufferBoost: Boolean = true,
         serverTimeoutSeconds: Int = 4,
+        autoAudioLeveling: Boolean = true,
         showHomeFavorites: Boolean,
         showHomeFrequent: Boolean,
         showHomeRecent: Boolean,
@@ -804,6 +813,7 @@ class PreferencesRepository(private val context: Context) {
             put("bufferMaxSec", bufferMaxSec.coerceIn(8, 40))
             put("autoBufferBoost", autoBufferBoost)
             put("serverTimeoutSeconds", serverTimeoutSeconds.coerceIn(1, 10))
+            put("autoAudioLeveling", autoAudioLeveling)
             put("showHomeFavorites", showHomeFavorites)
             put("showHomeFrequent", showHomeFrequent)
             put("showHomeRecent", showHomeRecent)
@@ -928,6 +938,7 @@ class PreferencesRepository(private val context: Context) {
                 bufferMaxSec = if (sObj.has("bufferMaxSec") && !sObj.isNull("bufferMaxSec")) sObj.optInt("bufferMaxSec", 18).coerceIn(8, 40) else null,
                 autoBufferBoost = if (sObj.has("autoBufferBoost") && !sObj.isNull("autoBufferBoost")) sObj.optBoolean("autoBufferBoost", true) else null,
                 serverTimeoutSeconds = if (sObj.has("serverTimeoutSeconds") && !sObj.isNull("serverTimeoutSeconds")) sObj.optInt("serverTimeoutSeconds", 4).coerceIn(1, 10) else null,
+                autoAudioLeveling = if (sObj.has("autoAudioLeveling") && !sObj.isNull("autoAudioLeveling")) sObj.optBoolean("autoAudioLeveling", true) else null,
                 showHomeFavorites = if (sObj.has("showHomeFavorites")) sObj.optBoolean("showHomeFavorites", true) else null,
                 showHomeFrequent = if (sObj.has("showHomeFrequent")) sObj.optBoolean("showHomeFrequent", true) else null,
                 showHomeRecent = if (sObj.has("showHomeRecent")) sObj.optBoolean("showHomeRecent", true) else null,
@@ -1138,6 +1149,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveServerTimeoutSeconds(seconds: Int) {
         context.iptvDataStore.edit { it[Keys.serverTimeoutSeconds] = seconds.coerceIn(1, 10) }
+    }
+
+    suspend fun saveAutoAudioLeveling(enabled: Boolean) {
+        context.iptvDataStore.edit { it[Keys.autoAudioLeveling] = enabled }
     }
 
     suspend fun loadShowHomeFavorites(): Boolean =

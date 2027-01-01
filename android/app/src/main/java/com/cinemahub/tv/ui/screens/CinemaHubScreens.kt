@@ -656,6 +656,7 @@ private fun CinemaHubPlayerRoute(
         bufferMaxSec = state.bufferMaxSec,
         autoBufferBoost = state.autoBufferBoost,
         serverTimeoutSeconds = state.serverTimeoutSeconds,
+        autoAudioLeveling = state.autoAudioLeveling,
         errorSkipSeconds = state.errorSkipSeconds,
         showSkipNowButton = state.showSkipNowButton,
         showStayHereButton = state.showStayHereButton,
@@ -1076,6 +1077,7 @@ private fun CinemaHubSettingsRoute(
         bufferMaxSec = state.bufferMaxSec,
         autoBufferBoost = state.autoBufferBoost,
         serverTimeoutSeconds = state.serverTimeoutSeconds,
+        autoAudioLeveling = state.autoAudioLeveling,
         showHomeFavorites = state.showHomeFavorites,
         showHomeFrequent = state.showHomeFrequent,
         showHomeRecent = state.showHomeRecent,
@@ -1191,6 +1193,10 @@ private fun CinemaHubSettingsRoute(
             val clean = sec.coerceIn(1, 10)
             state.serverTimeoutSeconds = clean
             scope.launch { prefsRepo.saveServerTimeoutSeconds(clean) }
+        },
+        onSetAutoAudioLeveling = { enabled ->
+            state.autoAudioLeveling = enabled
+            scope.launch { prefsRepo.saveAutoAudioLeveling(enabled) }
         },
         onToggleHomeFavorites = {
             val next = !state.showHomeFavorites

@@ -50,6 +50,7 @@ internal data class BackupAppSnapshot(
     val bufferMaxSec: Int = 18,
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
+    val autoAudioLeveling: Boolean = true,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -120,6 +121,7 @@ internal suspend fun exportFullAppBackup(
             bufferMaxSec = snapshot.bufferMaxSec,
             autoBufferBoost = snapshot.autoBufferBoost,
             serverTimeoutSeconds = snapshot.serverTimeoutSeconds,
+            autoAudioLeveling = snapshot.autoAudioLeveling,
             showHomeFavorites = snapshot.showHomeFavorites,
             showHomeFrequent = snapshot.showHomeFrequent,
             showHomeRecent = snapshot.showHomeRecent,
@@ -274,6 +276,7 @@ internal suspend fun restoreFullAppBackup(
     val nextBufferMaxSec = s?.bufferMaxSec?.coerceIn(8, 40) ?: current.bufferMaxSec
     val nextAutoBufferBoost = s?.autoBufferBoost ?: current.autoBufferBoost
     val nextServerTimeoutSeconds = s?.serverTimeoutSeconds?.coerceIn(1, 10) ?: current.serverTimeoutSeconds
+    val nextAutoAudioLeveling = s?.autoAudioLeveling ?: current.autoAudioLeveling
     val nextShowFav = s?.showHomeFavorites ?: current.showHomeFavorites
     val nextShowFreq = s?.showHomeFrequent ?: current.showHomeFrequent
     val nextShowRec = s?.showHomeRecent ?: current.showHomeRecent
@@ -368,6 +371,7 @@ internal suspend fun restoreFullAppBackup(
         prefsRepo.saveBufferMaxSec(nextBufferMaxSec)
         prefsRepo.saveAutoBufferBoost(nextAutoBufferBoost)
         prefsRepo.saveServerTimeoutSeconds(nextServerTimeoutSeconds)
+        prefsRepo.saveAutoAudioLeveling(nextAutoAudioLeveling)
         prefsRepo.saveShowHomeFavorites(nextShowFav)
         prefsRepo.saveShowHomeFrequent(nextShowFreq)
         prefsRepo.saveShowHomeRecent(nextShowRec)
@@ -434,6 +438,7 @@ internal suspend fun restoreFullAppBackup(
         bufferMaxSec = nextBufferMaxSec,
         autoBufferBoost = nextAutoBufferBoost,
         serverTimeoutSeconds = nextServerTimeoutSeconds,
+        autoAudioLeveling = nextAutoAudioLeveling,
         showHomeFavorites = nextShowFav,
         showHomeFrequent = nextShowFreq,
         showHomeRecent = nextShowRec,

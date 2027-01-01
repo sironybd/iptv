@@ -64,6 +64,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
     var bufferMaxSec by mutableIntStateOf(18)
     var autoBufferBoost by mutableStateOf(true)
     var serverTimeoutSeconds by mutableIntStateOf(4)
+    var autoAudioLeveling by mutableStateOf(true)
     var showHomeFavorites by mutableStateOf(true)
     var showHomeFrequent by mutableStateOf(true)
     var showHomeRecent by mutableStateOf(true)
@@ -153,6 +154,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         bufferMaxSec = bufferMaxSec,
         autoBufferBoost = autoBufferBoost,
         serverTimeoutSeconds = serverTimeoutSeconds,
+        autoAudioLeveling = autoAudioLeveling,
         showHomeFavorites = showHomeFavorites,
         showHomeFrequent = showHomeFrequent,
         showHomeRecent = showHomeRecent,
@@ -213,6 +215,7 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         bufferMaxSec = n.bufferMaxSec
         autoBufferBoost = n.autoBufferBoost
         serverTimeoutSeconds = n.serverTimeoutSeconds
+        autoAudioLeveling = n.autoAudioLeveling
         showHomeFavorites = n.showHomeFavorites
         showHomeFrequent = n.showHomeFrequent
         showHomeRecent = n.showHomeRecent

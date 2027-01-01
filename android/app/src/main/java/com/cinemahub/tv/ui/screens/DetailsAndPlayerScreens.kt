@@ -1,6 +1,9 @@
 package com.cinemahub.tv.ui.screens
 
 import android.content.Context
+import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -254,6 +257,97 @@ private class ChannelAudioDelayProcessor : BaseAudioProcessor() {
     }
 }
 
+@OptIn(UnstableApi::class)
+private class AudioLevelerController {
+    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var attachedEnabled: Boolean = false
+    private var dynamicsProcessing: DynamicsProcessing? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    fun update(audioSessionId: Int, enabled: Boolean) {
+        if (!enabled || audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) {
+            release()
+            return
+        }
+        if (attachedSessionId == audioSessionId && attachedEnabled && (dynamicsProcessing != null || loudnessEnhancer != null)) {
+            runCatching { dynamicsProcessing?.setEnabled(true) }
+            runCatching { loudnessEnhancer?.setEnabled(true) }
+            return
+        }
+        release()
+        attachedSessionId = audioSessionId
+        attachedEnabled = true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val dpResult = runCatching {
+                val cfg = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false,
+                    0,
+                    true,
+                    1,
+                    false,
+                    0,
+                    true
+                )
+                    .setInputGainAllChannelsTo(1.5f)
+                    .setMbcAllChannelsTo(
+                        DynamicsProcessing.Mbc(true, true, 1).apply {
+                            setBand(
+                                0,
+                                DynamicsProcessing.MbcBand(
+                                    true,
+                                    20_000f,
+                                    8f,
+                                    140f,
+                                    3.2f,
+                                    -22f,
+                                    8f,
+                                    -65f,
+                                    1.0f,
+                                    2.5f,
+                                    2.5f
+                                )
+                            )
+                        }
+                    )
+                    .setLimiterAllChannelsTo(
+                        DynamicsProcessing.Limiter(true, true, 0, 2f, 80f, 10f, -1.0f, 0f)
+                    )
+                    .build()
+                DynamicsProcessing(0, audioSessionId, cfg).apply { setEnabled(true) }
+            }.getOrNull()
+            if (dpResult != null) {
+                dynamicsProcessing = dpResult
+                return
+            }
+        }
+
+        loudnessEnhancer = runCatching {
+            LoudnessEnhancer(audioSessionId).apply {
+                setTargetGain(450)
+                setEnabled(true)
+            }
+        }.getOrNull()
+    }
+
+    fun release() {
+        runCatching {
+            dynamicsProcessing?.setEnabled(false)
+            dynamicsProcessing?.release()
+        }
+        dynamicsProcessing = null
+        runCatching {
+            loudnessEnhancer?.setEnabled(false)
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+        attachedEnabled = false
+    }
+}
+
 private fun resolutionDimensionsFor(cap: String): Pair<Int, Int> = when (cap) {
     "480" -> 854 to 480
     "720" -> 1280 to 720
@@ -272,12 +366,20 @@ private fun applyResolutionCapToPlayer(player: ExoPlayer?, cap: String) {
     if (player == null) return
     val (maxW, maxH) = resolutionDimensionsFor(cap)
     runCatching {
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setMaxVideoSize(maxW, maxH)
-            .setExceedVideoConstraintsIfNecessary(true)
-            .setForceHighestSupportedBitrate(false)
-            .build()
+        val ts = player.trackSelector
+        if (ts is DefaultTrackSelector) {
+            ts.parameters = ts.buildUponParameters()
+                .setMaxVideoSize(maxW, maxH)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setForceHighestSupportedBitrate(false)
+                .build()
+        } else {
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setMaxVideoSize(maxW, maxH)
+                .setForceHighestSupportedBitrate(false)
+                .build()
+        }
     }
 }
 
@@ -358,6 +460,7 @@ fun IptvPlayerScreen(
     bufferMaxSec: Int = 18,
     autoBufferBoost: Boolean = true,
     serverTimeoutSeconds: Int = 4,
+    autoAudioLeveling: Boolean = true,
     errorSkipSeconds: Int = 3,
     showSkipNowButton: Boolean = true,
     showStayHereButton: Boolean = true,
@@ -439,6 +542,7 @@ fun IptvPlayerScreen(
         "480", "720", "1080" -> safePlaybackResMode
         else -> if (autoPromoted1080) "1080" else "720"
     }
+    val currentAutoAudioLeveling by rememberUpdatedState(autoAudioLeveling)
     val currentServerTimeoutSec by rememberUpdatedState(serverTimeoutSeconds.coerceIn(1, 10))
     val currentBufferStartMs by rememberUpdatedState(bufferStartMs.coerceIn(800, 4000))
     val currentBufferMaxSec by rememberUpdatedState(bufferMaxSec.coerceIn(8, 40))
@@ -482,6 +586,7 @@ fun IptvPlayerScreen(
     }
 
     val playerHolder = remember { PlayerHolder() }
+    val audioLeveler = remember { AudioLevelerController() }
 
     fun createExoPlayer(
         audioDelayProcessor: ChannelAudioDelayProcessor?,
@@ -1229,6 +1334,7 @@ fun IptvPlayerScreen(
                         deferParentNotify = true
                     )
                     applyResolutionCapToPlayer(standby, effectiveResolutionCap)
+                    audioLeveler.update(standby.audioSessionId, currentAutoAudioLeveling)
                     releasePlayerSafely(oldActive)
                 }
             }
@@ -2152,6 +2258,19 @@ fun IptvPlayerScreen(
         }
     }
 
+    // Synchronize Balanced TV Auto Audio Leveling onto the active audio session
+    LaunchedEffect(activePlayer, multiViewMode, focusedSlot, multiViewSlots, autoAudioLeveling) {
+        if (multiViewMode == 1) {
+            val sid = activePlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            audioLeveler.update(sid, autoAudioLeveling)
+        } else {
+            delay(160L)
+            val slotPlayer = playerHolder.dualSlotPlayers.getOrNull(focusedSlot.coerceIn(0, 1))
+            val sid = slotPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            audioLeveler.update(sid, autoAudioLeveling)
+        }
+    }
+
     // Manage focus cleanly when opening or closing Step 1 sub-panels
     LaunchedEffect(downStep, syncPanelOpen, resPanelOpen, serverPanelOpen) {
         if (downStep != 1) {
@@ -2194,8 +2313,14 @@ fun IptvPlayerScreen(
         isBuffering = player.playbackState == Player.STATE_BUFFERING
         if (player.playbackState == Player.STATE_READY) {
             hasReachedReadyForStream = true
+            audioLeveler.update(player.audioSessionId, currentAutoAudioLeveling)
         }
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (playerHolder.active !== player) return
+                audioLeveler.update(audioSessionId, currentAutoAudioLeveling)
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (playerHolder.active !== player) return
                 isPlaying = playing
@@ -2259,6 +2384,7 @@ fun IptvPlayerScreen(
                             lastZapAnchorId = null
                             lastZapAnchorAtMs = 0L
                         }
+                        audioLeveler.update(player.audioSessionId, currentAutoAudioLeveling)
                     }
                     Player.STATE_ENDED -> isBuffering = false
                     else -> Unit
@@ -2276,7 +2402,7 @@ fun IptvPlayerScreen(
         }
     }
 
-    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, dual slots, then active player
+    // Release transition/debounce/timeout jobs, standby player, PlayerView surface, dual slots, audio leveler, then active player
     DisposableEffect(Unit) {
         onDispose {
             transitionJob?.cancel()
@@ -2284,6 +2410,7 @@ fun IptvPlayerScreen(
             zapDebounceJob?.cancel()
             zapDebounceJob = null
             cancelStandby(clearPendingUi = false)
+            audioLeveler.release()
             for (i in 0..1) {
                 releaseDualSlotSafely(i)
             }

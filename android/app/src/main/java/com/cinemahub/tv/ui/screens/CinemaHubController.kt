@@ -557,6 +557,7 @@ internal suspend fun runProgressiveAppBoot(
     state.bufferMaxSec = boot.bufferMaxSec
     state.autoBufferBoost = boot.autoBufferBoost
     state.serverTimeoutSeconds = boot.serverTimeoutSeconds
+    state.autoAudioLeveling = boot.autoAudioLeveling
     state.showHomeFavorites = boot.showHomeFavorites
     state.showHomeFrequent = boot.showHomeFrequent
     state.showHomeRecent = boot.showHomeRecent
