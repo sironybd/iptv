@@ -257,6 +257,7 @@ private class ChannelAudioDelayProcessor : BaseAudioProcessor() {
     }
 }
 
+@OptIn(UnstableApi::class)
 private class AudioLevelerController {
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var attachedEnabled: Boolean = false
@@ -269,8 +270,8 @@ private class AudioLevelerController {
             return
         }
         if (attachedSessionId == audioSessionId && attachedEnabled && (dynamicsProcessing != null || loudnessEnhancer != null)) {
-            runCatching { dynamicsProcessing?.enabled = true }
-            runCatching { loudnessEnhancer?.enabled = true }
+            runCatching { dynamicsProcessing?.setEnabled(true) }
+            runCatching { loudnessEnhancer?.setEnabled(true) }
             return
         }
         release()
@@ -315,7 +316,7 @@ private class AudioLevelerController {
                         DynamicsProcessing.Limiter(true, true, 0, 2f, 80f, 10f, -1.0f, 0f)
                     )
                     .build()
-                DynamicsProcessing(0, audioSessionId, cfg).apply { this.enabled = true }
+                DynamicsProcessing(0, audioSessionId, cfg).apply { setEnabled(true) }
             }.getOrNull()
             if (dpResult != null) {
                 dynamicsProcessing = dpResult
@@ -326,19 +327,19 @@ private class AudioLevelerController {
         loudnessEnhancer = runCatching {
             LoudnessEnhancer(audioSessionId).apply {
                 setTargetGain(450)
-                this.enabled = true
+                setEnabled(true)
             }
         }.getOrNull()
     }
 
     fun release() {
         runCatching {
-            dynamicsProcessing?.enabled = false
+            dynamicsProcessing?.setEnabled(false)
             dynamicsProcessing?.release()
         }
         dynamicsProcessing = null
         runCatching {
-            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.setEnabled(false)
             loudnessEnhancer?.release()
         }
         loudnessEnhancer = null
