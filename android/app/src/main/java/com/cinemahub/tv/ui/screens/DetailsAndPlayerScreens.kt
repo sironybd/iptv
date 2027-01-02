@@ -14,7 +14,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -3969,6 +3968,7 @@ private fun PlayerStep1MenuBar(
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 4.dp)
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -4075,51 +4075,62 @@ private fun PlayerDynamicStripSection(
     accent: Color,
     onSelectChannel: (IptvChannel, Int) -> Unit
 ) {
-    StripHeader(title = title, meta = meta, hint = hint, remoteHintsAlpha = remoteHintsAlpha, accent = accent)
-
-    LazyRow(
-        state = stripRowState,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusProperties { canFocus = false }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        itemsIndexed(
-            items = stripChannels,
-            key = { _, ch -> ch.id },
-            contentType = { _, _ -> "strip_card" }
-        ) { globalIdx, ch ->
-            val isRunning = ch.id == currentChannelId
-            val isHighlighted = highlightedStripIdx >= 0 && globalIdx == highlightedStripIdx
-            val badge = when {
-                isHighlighted && !isRunning -> "OK"
-                activeMode == "recent" -> if (isRunning) "PLAYING" else if (globalIdx < activeStripIdx) "LEFT" else "NEXT"
-                activeMode == "frequent" -> {
-                    val cnt = watchCounts[ch.id] ?: 0
-                    if (isRunning) "PLAYING" else if (cnt > 0) "${cnt}x" else null
-                }
-                activeMode == "favorite" -> if (isRunning) "PLAYING" else if (favoriteIds.contains(ch.id)) "★ FAV" else null
-                activeMode == "category" -> when {
-                    isRunning -> "PLAYING"
-                    globalIdx == 0 -> "FIRST"
-                    globalIdx == activeStripLastIndex -> "LAST"
+        LazyRow(
+            state = stripRowState,
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusProperties { canFocus = false }
+        ) {
+            itemsIndexed(
+                items = stripChannels,
+                key = { _, ch -> ch.id },
+                contentType = { _, _ -> "strip_card" }
+            ) { globalIdx, ch ->
+                val isRunning = ch.id == currentChannelId
+                val isHighlighted = highlightedStripIdx >= 0 && globalIdx == highlightedStripIdx
+                val badge = when {
+                    isHighlighted && !isRunning -> "OK"
+                    activeMode == "recent" -> if (isRunning) "PLAYING" else if (globalIdx < activeStripIdx) "LEFT" else "NEXT"
+                    activeMode == "frequent" -> {
+                        val cnt = watchCounts[ch.id] ?: 0
+                        if (isRunning) "PLAYING" else if (cnt > 0) "${cnt}x" else null
+                    }
+                    activeMode == "favorite" -> if (isRunning) "PLAYING" else if (favoriteIds.contains(ch.id)) "★ FAV" else null
+                    activeMode == "category" -> when {
+                        isRunning -> "PLAYING"
+                        globalIdx == 0 -> "FIRST"
+                        globalIdx == activeStripLastIndex -> "LAST"
+                        else -> null
+                    }
+                    activeMode == "all" -> if (isRunning) "PLAYING" else CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
                     else -> null
                 }
-                activeMode == "all" -> if (isRunning) "PLAYING" else CatalogData.effectiveCategory(ch, displayCategoryMap, brandByChannelId)
-                else -> null
+                val chEpg = remember(ch.id, epgMap) { CatalogData.findEpgSnapshot(ch, epgMap) }
+                StripChannelCard(
+                    channel = ch,
+                    isRunning = isRunning,
+                    isHighlighted = if (highlightedStripIdx >= 0) isHighlighted else isRunning,
+                    badge = badge,
+                    epg = chEpg,
+                    accent = accent,
+                    onClick = { onSelectChannel(ch, globalIdx) }
+                )
             }
-            val chEpg = remember(ch.id, epgMap) { CatalogData.findEpgSnapshot(ch, epgMap) }
-            StripChannelCard(
-                channel = ch,
-                isRunning = isRunning,
-                isHighlighted = if (highlightedStripIdx >= 0) isHighlighted else isRunning,
-                badge = badge,
-                epg = chEpg,
-                accent = accent,
-                onClick = { onSelectChannel(ch, globalIdx) }
-            )
         }
+
+        StripHeader(
+            title = title,
+            meta = meta,
+            hint = hint,
+            remoteHintsAlpha = remoteHintsAlpha,
+            accent = accent
+        )
     }
 }
 
@@ -4132,84 +4143,100 @@ private fun PlayerStepIndicatorBar(
     accent: Color,
     onSelectStep: (Int, String) -> Unit
 ) {
-    Row(
+    Box(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
-        StepIndicatorDot(
-            label = "1 · Menu",
-            active = downStep == 1,
-            accent = accent,
-            onClick = { onSelectStep(1, "menu") }
-        )
-        StepIndicatorDot(
-            label = "2 · ${modeTitle(step2Mode)}",
-            active = downStep == 2,
-            accent = accent,
-            onClick = { onSelectStep(2, step2Mode) }
-        )
-        if (step3Mode != "none") {
-            StepIndicatorDot(
-                label = "3 · ${modeTitle(step3Mode)}",
-                active = downStep == 3,
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xC2101016))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StepIndicatorSegment(
+                indexLabel = "1",
+                label = "Menu",
+                active = downStep == 1,
                 accent = accent,
-                onClick = { onSelectStep(3, step3Mode) }
+                onClick = { onSelectStep(1, "menu") }
             )
-        }
-        if (step4Mode != "none") {
-            StepIndicatorDot(
-                label = "4 · ${modeTitle(step4Mode)}",
-                active = downStep == 4,
+            StepIndicatorSegment(
+                indexLabel = "2",
+                label = modeTitle(step2Mode),
+                active = downStep == 2,
                 accent = accent,
-                onClick = { onSelectStep(4, step4Mode) }
+                onClick = { onSelectStep(2, step2Mode) }
             )
+            if (step3Mode != "none") {
+                StepIndicatorSegment(
+                    indexLabel = "3",
+                    label = modeTitle(step3Mode),
+                    active = downStep == 3,
+                    accent = accent,
+                    onClick = { onSelectStep(3, step3Mode) }
+                )
+            }
+            if (step4Mode != "none") {
+                StepIndicatorSegment(
+                    indexLabel = "4",
+                    label = modeTitle(step4Mode),
+                    active = downStep == 4,
+                    accent = accent,
+                    onClick = { onSelectStep(4, step4Mode) }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StepIndicatorDot(
+private fun StepIndicatorSegment(
+    indexLabel: String,
     label: String,
     active: Boolean,
     accent: Color,
     onClick: () -> Unit
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (active) accent else Color.Transparent,
+        animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+        label = "step_seg_bg"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.62f),
+        animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+        label = "step_seg_text"
+    )
+    val numColor by animateColorAsState(
+        targetValue = if (active) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.42f),
+        animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+        label = "step_seg_num"
+    )
     Row(
         modifier = Modifier
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(50))
+            .background(bgColor)
             .pointerInput(onClick) { detectTapGestures { onClick() } }
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        val dotSize by animateDpAsState(
-            targetValue = if (active) 7.dp else 5.dp,
-            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
-            label = "step_dot_size"
-        )
-        val dotColor by animateColorAsState(
-            targetValue = if (active) accent else Color.White.copy(alpha = 0.28f),
-            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
-            label = "step_dot_color"
-        )
-        val labelColor by animateColorAsState(
-            targetValue = if (active) Color.White else CinemaMuted,
-            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
-            label = "step_label_color"
-        )
-        Box(
-            modifier = Modifier
-                .size(dotSize)
-                .clip(CircleShape)
-                .background(dotColor)
+        Text(
+            text = indexLabel,
+            color = numColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
         Text(
             text = label,
             color = labelColor,
-            fontSize = 10.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+            fontSize = 10.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
@@ -4256,36 +4283,27 @@ private fun StripHeader(
     accent: Color
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(accent)
-            )
-            Text(
-                text = title,
-                color = CinemaText,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = title,
+            color = CinemaText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = meta,
                 color = CinemaMuted,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -4293,7 +4311,7 @@ private fun StripHeader(
                 Text(
                     text = hint,
                     color = Color.White.copy(alpha = remoteHintsAlpha),
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -3,7 +3,6 @@ import {
   EmptyNoticeCard,
   ScanProgressBanner,
   TvActionButton,
-  TvFilterChip,
   TvTextField,
 } from './TvControls';
 import {
@@ -89,7 +88,6 @@ export function PlaylistsView({
 }: PlaylistsViewProps) {
   const incognito = scope === 'incognito';
   const accent: 'red' | 'indigo' = incognito ? 'indigo' : 'red';
-  const chipAccent: 'light' | 'indigo' = incognito ? 'indigo' : 'light';
   const surfaceBg = incognito ? 'bg-[#13131b]' : 'bg-[#141418]';
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -401,11 +399,11 @@ export function PlaylistsView({
 
   return (
     <div className={`space-y-3 pl-6 pr-7 pb-7 ${embeddedInProfile ? 'pt-2' : 'pt-[18px]'}`}>
-      {/* Header + 2 Top Tabs */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1 pr-3">
-            <h1 className="font-display text-[22px] font-bold text-[#f5f5f7]">
+      {/* Header + Tier 1 Connected Open-Border Tabs (All Channels default | Playlists) */}
+      <div>
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="font-display text-[22px] font-bold tracking-tight text-[#f5f5f7]">
               {incognito ? `${profileLabel || 'Profile 2'} Playlists` : 'Playlists & Channels'}
             </h1>
             <p className="mt-0.5 text-xs text-[#b4b4be]">
@@ -414,101 +412,157 @@ export function PlaylistsView({
                 : 'Browse channels by status & category, review frequent failures, or manage playlists.'}
             </p>
           </div>
-
-          {activeTopTab === 'playlists' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <TvActionButton
-                ref={addLinkBtnRef}
-                label="Add Link"
-                primary
-                accent={accent}
-                onClick={() => {
-                  setAddMode(addMode === 'url' ? null : 'url');
-                  setFormMsg(null);
-                }}
-              />
-              <TvActionButton
-                label="Import Files"
-                onClick={() => {
-                  setAddMode(addMode === 'file' ? null : 'file');
-                  setFormMsg(null);
-                }}
-              />
-              {scanProgress.active ? (
-                <TvActionButton
-                  label="Stop"
-                  onClick={() => {
-                    stopFocusedRef.current = true;
-                    onCancelScan();
-                  }}
-                  onFocus={() => {
-                    stopFocusedRef.current = true;
-                  }}
-                />
-              ) : (
-                <TvActionButton
-                  ref={scanAllBtnRef}
-                  label={dynamicScanLabel}
-                  onClick={() => onScanPlaylist()}
-                />
-              )}
-              {!incognito && onResetDefaults && (
-                <TvActionButton label="Reset Defaults" onClick={onResetDefaults} />
-              )}
-            </div>
-          )}
         </div>
 
-        {/* Two Top Tabs: All Channels (default) & Playlists */}
-        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-[10px] border border-white/8 bg-[#101015] p-1">
-          <TvFilterChip
-            label={`All Channels (${allCombinedChannels.length})`}
-            selected={activeTopTab === 'channels'}
-            accent={incognito ? 'indigo' : 'light'}
-            onClick={() => setActiveTopTab('channels')}
-          />
-          <TvFilterChip
-            label={
-              deletedPlaylists.length > 0
-                ? `Playlists (${playlists.length} · ${deletedPlaylists.length} deleted)`
-                : `Playlists (${playlists.length})`
-            }
-            selected={activeTopTab === 'playlists'}
-            accent={incognito ? 'indigo' : 'light'}
-            onClick={() => setActiveTopTab('playlists')}
-          />
+        {/* Tier 1: Connected Open-Bottom Tabs (seamlessly open into the panel below) */}
+        <div
+          role="tablist"
+          aria-label="Playlists sections"
+          className="relative z-10 flex items-end gap-1.5"
+        >
+          {(
+            [
+              {
+                id: 'channels' as const,
+                label: 'All Channels',
+                count: `${allCombinedChannels.length}`,
+              },
+              {
+                id: 'playlists' as const,
+                label: 'Playlists',
+                count:
+                  deletedPlaylists.length > 0
+                    ? `${playlists.length} · ${deletedPlaylists.length} deleted`
+                    : `${playlists.length}`,
+              },
+            ]
+          ).map((tab) => {
+            const selected = activeTopTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTopTab(tab.id)}
+                className={`relative inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl px-5 py-2.5 text-[13.5px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${
+                  selected
+                    ? incognito
+                      ? 'z-20 -mb-px border-x border-t border-white/12 bg-[#101018] pb-[11px] font-bold text-white'
+                      : 'z-20 -mb-px border-x border-t border-white/12 bg-[#111116] pb-[11px] font-bold text-white'
+                    : 'mb-1 border-x border-t border-transparent bg-transparent font-medium text-[#9e9eaa] hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                {selected && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-x-0 top-0 h-[2.5px] rounded-t-xl ${
+                        incognito ? 'bg-[#818cf8]' : 'bg-[#e50914]'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-x-0 -bottom-[2px] h-[3px] ${
+                        incognito ? 'bg-[#101018]' : 'bg-[#111116]'
+                      }`}
+                    />
+                  </>
+                )}
+                <span>{tab.label}</span>
+                <span
+                  className={`text-xs tabular-nums ${
+                    selected ? 'text-white/75' : 'text-[#7f7f8d]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      </div>
 
-      {scanProgress.active && (
-        <ScanProgressBanner
-          label={scanProgress.label}
-          checked={scanProgress.checked}
-          total={scanProgress.total}
-          accent={accent}
-          onCancel={() => {
-            stopFocusedRef.current = true;
-            onCancelScan();
-          }}
-          onCancelFocusChange={(f) => {
-            stopFocusedRef.current = f;
-          }}
-        />
-      )}
-
-      {activeTopTab === 'playlists' ? (
-        <div className="space-y-3">
-          {formMsg && (
-            <div
-              className={`rounded-lg px-4 py-2.5 text-xs font-medium ${
-                formMsg.type === 'error'
-                  ? 'border border-red-500/30 bg-red-500/15 text-red-200'
-                  : 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
-              }`}
-            >
-              {formMsg.text}
-            </div>
+        {/* Connected Outer Tab Panel */}
+        <div
+          className={`space-y-3 rounded-b-xl rounded-tr-xl border border-white/12 p-4 ${
+            activeTopTab === 'channels' ? 'rounded-tl-none' : 'rounded-tl-xl'
+          } ${incognito ? 'bg-[#101018]' : 'bg-[#111116]'}`}
+        >
+          {scanProgress.active && (
+            <ScanProgressBanner
+              label={scanProgress.label}
+              checked={scanProgress.checked}
+              total={scanProgress.total}
+              accent={accent}
+              onCancel={() => {
+                stopFocusedRef.current = true;
+                onCancelScan();
+              }}
+              onCancelFocusChange={(f) => {
+                stopFocusedRef.current = f;
+              }}
+            />
           )}
+
+          {activeTopTab === 'playlists' ? (
+            <div className="space-y-3">
+              {/* Action Toolbar right below the top tabs inside Playlists */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <TvActionButton
+                    ref={addLinkBtnRef}
+                    label="Add Link"
+                    primary
+                    accent={accent}
+                    onClick={() => {
+                      setAddMode(addMode === 'url' ? null : 'url');
+                      setFormMsg(null);
+                    }}
+                  />
+                  <TvActionButton
+                    label="Import Files"
+                    onClick={() => {
+                      setAddMode(addMode === 'file' ? null : 'file');
+                      setFormMsg(null);
+                    }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {scanProgress.active ? (
+                    <TvActionButton
+                      label="Stop"
+                      onClick={() => {
+                        stopFocusedRef.current = true;
+                        onCancelScan();
+                      }}
+                      onFocus={() => {
+                        stopFocusedRef.current = true;
+                      }}
+                    />
+                  ) : (
+                    <TvActionButton
+                      ref={scanAllBtnRef}
+                      label={dynamicScanLabel}
+                      onClick={() => onScanPlaylist()}
+                    />
+                  )}
+                  {!incognito && onResetDefaults && (
+                    <TvActionButton label="Reset Defaults" onClick={onResetDefaults} />
+                  )}
+                </div>
+              </div>
+
+              {formMsg && (
+                <div
+                  className={`rounded-lg px-4 py-2.5 text-xs font-medium ${
+                    formMsg.type === 'error'
+                      ? 'border border-red-500/30 bg-red-500/15 text-red-200'
+                      : 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+                  }`}
+                >
+                  {formMsg.text}
+                </div>
+              )}
 
           {addMode === 'url' && (
             <form
@@ -850,84 +904,125 @@ export function PlaylistsView({
             </p>
           )}
 
-          {/* 5 Status Sub-Tabs */}
-          <div className="tv-row-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
-            <TvFilterChip
-              label={`All (${combinedScoped.length})`}
-              selected={!trimmedChannelSearch && channelTab === 'all'}
-              accent={chipAccent}
-              onClick={() => {
-                setChannelSearch('');
-                setChannelTab('all');
-                setSelectedSubCategory('All');
-              }}
-            />
-            <TvFilterChip
-              label={`Working (${workingScoped.length})`}
-              selected={!trimmedChannelSearch && channelTab === 'working'}
-              accent={chipAccent}
-              onClick={() => {
-                setChannelSearch('');
-                setChannelTab('working');
-                setSelectedSubCategory('All');
-              }}
-            />
-            <TvFilterChip
-              label={`Not Working (${nonWorkingScoped.length})`}
-              selected={!trimmedChannelSearch && channelTab === 'offline'}
-              accent={chipAccent}
-              onClick={() => {
-                setChannelSearch('');
-                setChannelTab('offline');
-                setSelectedSubCategory('All');
-              }}
-            />
-            <TvFilterChip
-              ref={hiddenTabBtnRef}
-              label={`Hidden (${hiddenScoped.length})`}
-              selected={!trimmedChannelSearch && channelTab === 'hidden'}
-              accent={chipAccent}
-              onClick={() => {
-                setChannelSearch('');
-                setChannelTab('hidden');
-                setSelectedSubCategory('All');
-              }}
-            />
-            <TvFilterChip
-              label={`Recent Failures (${recentFailuresScoped.length})`}
-              selected={!trimmedChannelSearch && channelTab === 'failures'}
-              accent={chipAccent}
-              onClick={() => {
-                setChannelSearch('');
-                setChannelTab('failures');
-                setSelectedSubCategory('All');
-              }}
-            />
-          </div>
-
-          {/* Per-Sub-Tab Category Strip */}
-          {!trimmedChannelSearch && subTabCategories.length > 0 && (
-            <div className="tv-row-scroll flex items-center gap-1.5 overflow-x-auto pb-1">
-              <TvFilterChip
-                label={`All Categories (${subTabChannels.length})`}
-                selected={effectiveSubCategory === 'All'}
-                accent={incognito ? 'indigo' : 'light'}
-                onClick={() => setSelectedSubCategory('All')}
-              />
-              {subTabCategories.map(([catName, count]) => (
-                <TvFilterChip
-                  key={`${channelTab}_${catName}`}
-                  label={`${catName} (${count})`}
-                  selected={effectiveSubCategory === catName}
-                  accent={incognito ? 'indigo' : 'light'}
-                  onClick={() => setSelectedSubCategory(catName)}
-                />
-              ))}
+          {/* Tier 2: Connected Open-Border Status Sub-Tabs opening into Category & Channel List */}
+          <div>
+            <div
+              role="tablist"
+              aria-label="Channel status filters"
+              className="tv-row-scroll relative z-10 flex items-end gap-1 overflow-x-auto"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All', count: combinedScoped.length, edge: incognito ? 'bg-[#818cf8]' : 'bg-[#e50914]' },
+                  { id: 'working', label: 'Working', count: workingScoped.length, edge: 'bg-[#10b981]' },
+                  { id: 'offline', label: 'Not Working', count: nonWorkingScoped.length, edge: 'bg-[#f43f5e]' },
+                  { id: 'hidden', label: 'Hidden', count: hiddenScoped.length, edge: 'bg-[#94a3b8]' },
+                  { id: 'failures', label: 'Recent Failures', count: recentFailuresScoped.length, edge: 'bg-[#f59e0b]' },
+                ] as const
+              ).map((tab) => {
+                const selected = !trimmedChannelSearch && channelTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={tab.id === 'hidden' ? hiddenTabBtnRef : undefined}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setChannelSearch('');
+                      setChannelTab(tab.id);
+                      setSelectedSubCategory('All');
+                    }}
+                    className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg px-3.5 py-2 text-xs outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${
+                      selected
+                        ? incognito
+                          ? 'z-20 -mb-px border-x border-t border-white/10 bg-[#090912] pb-[9px] font-bold text-white'
+                          : 'z-20 -mb-px border-x border-t border-white/10 bg-[#0b0b10] pb-[9px] font-bold text-white'
+                        : 'mb-0.5 border-x border-t border-transparent bg-transparent font-medium text-[#9e9eaa] hover:bg-white/[0.04] hover:text-white'
+                    }`}
+                  >
+                    {selected && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] rounded-t-lg ${tab.edge}`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute inset-x-0 -bottom-[2px] h-[3px] ${
+                            incognito ? 'bg-[#090912]' : 'bg-[#0b0b10]'
+                          }`}
+                        />
+                      </>
+                    )}
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[11px] tabular-nums ${
+                        selected ? 'text-white/75' : 'text-white/40'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          )}
 
-          {filteredChannels.length === 0 ? (
-            <p className="py-4 text-xs text-[#b4b4be]">
+            {/* Connected Sub-Panel for Category Row + Channel List */}
+            <div
+              className={`space-y-3 rounded-b-xl rounded-tr-xl border border-white/10 p-3.5 ${
+                !trimmedChannelSearch && channelTab === 'all' ? 'rounded-tl-none' : 'rounded-tl-xl'
+              } ${incognito ? 'bg-[#090912]' : 'bg-[#0b0b10]'}`}
+            >
+              {/* Tier 3: Quiet Labeled Category Row */}
+              {!trimmedChannelSearch && subTabCategories.length > 0 && (
+                <div className="border-b border-white/6 pb-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="shrink-0 text-[11px] font-medium text-[#9e9eae]">Category</span>
+                    <div className="tv-row-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubCategory('All')}
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] outline-none transition-colors focus-visible:border-white focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] ${
+                          effectiveSubCategory === 'All'
+                            ? incognito
+                              ? 'border-[#818cf8]/75 bg-[#818cf8]/18 font-semibold text-white'
+                              : 'border-[#e50914]/75 bg-[#e50914]/18 font-semibold text-white'
+                            : 'border-white/10 bg-[#15151c] font-normal text-white/75 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <span>All Categories</span>
+                        <span className="text-[10.5px] text-[#b4b4be] tabular-nums">
+                          {subTabChannels.length}
+                        </span>
+                      </button>
+                      {subTabCategories.map(([catName, count]) => {
+                        const selected = effectiveSubCategory === catName;
+                        return (
+                          <button
+                            key={`${channelTab}_${catName}`}
+                            type="button"
+                            onClick={() => setSelectedSubCategory(catName)}
+                            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] outline-none transition-colors focus-visible:border-white focus-visible:bg-[#f5f5f8] focus-visible:text-[#0e0e12] ${
+                              selected
+                                ? incognito
+                                  ? 'border-[#818cf8]/75 bg-[#818cf8]/18 font-semibold text-white'
+                                  : 'border-[#e50914]/75 bg-[#e50914]/18 font-semibold text-white'
+                                : 'border-white/10 bg-[#15151c] font-normal text-white/75 hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            <span>{catName}</span>
+                            <span className="text-[10.5px] text-[#b4b4be] tabular-nums">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {filteredChannels.length === 0 ? (
+                <p className="py-4 text-xs text-[#b4b4be]">
               {trimmedChannelSearch
                 ? `No channels matched "${channelSearch}".`
                 : channelTab === 'failures'
@@ -1075,9 +1170,13 @@ export function PlaylistsView({
                 </p>
               )}
             </div>
-          )}
+              )}
+            </div>
+          </div>
         </section>
       )}
+        </div>
+      </div>
     </div>
   );
 }

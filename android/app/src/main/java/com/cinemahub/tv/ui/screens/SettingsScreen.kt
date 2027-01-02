@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -33,9 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
@@ -59,6 +63,8 @@ import java.util.Locale
 
 private const val INITIAL_GRID_COUNT = 6
 private const val GRID_MORE_STEP = 10
+private val SettingsPanelBg = Color(0xFF111116)
+private val SettingsPanelBorder = Color.White.copy(alpha = 0.12f)
 
 private enum class SettingsTab(val id: String, val label: String) {
     FILTERS("filters", "Filters & Sidebar"),
@@ -282,14 +288,16 @@ fun SettingsScreen(
                     maxLines = 1
                 )
             }
+        }
 
+        // Connected Tab Row + Open-Top Settings Options Panel
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF101015))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxWidth()
+                    .zIndex(2f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
                 SettingsTab.entries.forEach { tab ->
                     SettingsCategoryTabButton(
@@ -300,8 +308,22 @@ fun SettingsScreen(
                     )
                 }
             }
-        }
 
+            val panelShape = RoundedCornerShape(
+                topStart = if (activeTab == SettingsTab.FILTERS) 0.dp else 12.dp,
+                topEnd = 12.dp,
+                bottomStart = 12.dp,
+                bottomEnd = 12.dp
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(1f)
+                    .background(SettingsPanelBg, panelShape)
+                    .border(1.dp, SettingsPanelBorder, panelShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
         // TAB 1: FILTERS & SIDEBAR
         if (activeTab == SettingsTab.FILTERS) {
             // Dynamic Language Filter (Priority: Bangla, Hindi, Urdu, English, Chinese; 6 initial + More (+10) + Show less)
@@ -1980,6 +2002,8 @@ fun SettingsScreen(
                 )
             }
         }
+            }
+        }
     }
 }
 
@@ -1991,42 +2015,79 @@ private fun SettingsCategoryTabButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "tab_scale"
-    )
-    val bg by animateColorAsState(
-        targetValue = when {
-            focused -> Color(0xFFF1F1F1)
-            selected -> CinemaRed
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "tab_bg"
-    )
     val fg by animateColorAsState(
         targetValue = when {
-            focused -> Color(0xFF0F0F0F)
+            focused -> Color.White
             selected -> Color.White
-            else -> CinemaMuted
+            else -> Color(0xFF9E9EAA)
         },
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "tab_fg"
     )
+    val tabShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    val strokeColor = if (focused) Color.White else SettingsPanelBorder
+    val accentBarColor = if (focused) Color.White else CinemaRed
 
     Box(
         modifier = modifier
-            .zIndex(if (focused) 2f else 0f)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
+            .zIndex(if (selected) 3f else if (focused) 2f else 0f)
+            .offset(y = if (selected) 1.dp else 0.dp)
+            .clip(tabShape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(SettingsPanelBg, tabShape)
+                        .drawBehind {
+                            val strokePx = 1.dp.toPx()
+                            val accentPx = 2.5.dp.toPx()
+                            // Left & right hairline borders (bottom intentionally open)
+                            drawLine(
+                                color = strokeColor,
+                                start = Offset(strokePx / 2f, 0f),
+                                end = Offset(strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawLine(
+                                color = strokeColor,
+                                start = Offset(size.width - strokePx / 2f, 0f),
+                                end = Offset(size.width - strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            // Top accent highlight bar
+                            drawRect(
+                                color = accentBarColor,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, accentPx)
+                            )
+                            // Bottom seam mask matching panel surface to erase panel top border
+                            drawRect(
+                                color = SettingsPanelBg,
+                                topLeft = Offset(strokePx, size.height - 2.dp.toPx()),
+                                size = Size(size.width - strokePx * 2f, 3.dp.toPx())
+                            )
+                        }
+                } else {
+                    Modifier
+                        .padding(bottom = 4.dp)
+                        .background(
+                            if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (focused) Color.White.copy(alpha = 0.7f) else Color.Transparent,
+                            shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                        )
+                }
+            )
             .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = if (selected) 11.dp else 9.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(

@@ -3008,7 +3008,7 @@ export function WatchView({
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2 px-1.5 py-1">
                       {(() => {
                         const isActivePlaying = multiViewMode === 2 ? !(pausedSlots[focusedSlot] ?? false) : playing;
                         return (
@@ -3226,48 +3226,12 @@ export function WatchView({
               {/* Steps 2, 3, 4: Dynamic Horizontal Strip matching Settings */}
               {displayStep >= 2 && displayMode !== 'none' && (
                 <div key={`step-${displayStep}`} className={`space-y-1.5 ${stepEnterClass}`}>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="truncate font-bold text-white">
-                      {multiViewMode > 1 ? `Screen ${focusedSlot + 1} · ` : ''}
-                      {displayMode === 'recent'
-                        ? 'Recent Channels'
-                        : displayMode === 'frequent'
-                        ? 'Most Frequently Watched'
-                        : displayMode === 'favorite'
-                        ? 'Favorite Channels'
-                        : displayMode === 'category'
-                        ? `Category · ${displayStripCategory}`
-                        : `All Channels · ${currentEffectiveCategory} (${inCategoryIdx + 1}/${currentCategoryChannels.length})`}
-                    </span>
-                    <span className="shrink-0 pl-2 text-[#b4b4be] tabular-nums">
-                      <span>
-                        {displayCursorStripIdx + 1}/{displayStripChannels.length}
-                      </span>
-                      {showRemoteHints && (
-                        <span
-                          className="text-white"
-                          style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
-                        >
-                          {' · '}
-                          {isConfirmStripNav
-                            ? '← / → move · OK to play'
-                            : displayMode === 'category'
-                            ? categoryNames.length > 1
-                              ? '← prev cat · → next cat'
-                              : '← prev · → next'
-                            : displayMode === 'recent'
-                            ? '← prev · → next'
-                            : '← / → switch'}
-                        </span>
-                      )}
-                    </span>
-                  </div>
                   <div ref={stripScrollRef} className="overflow-x-auto pb-1">
                     <div
-                      className="flex w-max gap-2.5 py-1"
+                      className="flex w-max gap-2.5 px-1.5 py-1"
                       style={{
-                        paddingLeft: `${4 + displayLeftSpacerPx}px`,
-                        paddingRight: `${4 + displayRightSpacerPx}px`,
+                        paddingLeft: `${6 + displayLeftSpacerPx}px`,
+                        paddingRight: `${6 + displayRightSpacerPx}px`,
                       }}
                     >
                       {displayWindowedStrip.map((item, localIdx) => {
@@ -3379,39 +3343,81 @@ export function WatchView({
                       })}
                     </div>
                   </div>
+                  <div className="flex items-center justify-between px-1.5 text-[11px]">
+                    <span className="truncate font-semibold text-[#f5f5f7]">
+                      {multiViewMode > 1 ? `Screen ${focusedSlot + 1} · ` : ''}
+                      {displayMode === 'recent'
+                        ? 'Recent Channels'
+                        : displayMode === 'frequent'
+                        ? 'Most Frequently Watched'
+                        : displayMode === 'favorite'
+                        ? 'Favorite Channels'
+                        : displayMode === 'category'
+                        ? `Category · ${displayStripCategory}`
+                        : `All Channels · ${currentEffectiveCategory} (${inCategoryIdx + 1}/${currentCategoryChannels.length})`}
+                    </span>
+                    <span className="shrink-0 pl-3 text-[10.5px] font-medium text-[#b4b4be] tabular-nums">
+                      <span>
+                        {displayCursorStripIdx + 1}/{displayStripChannels.length}
+                      </span>
+                      {showRemoteHints && (
+                        <span
+                          className="text-white"
+                          style={{ opacity: Math.min(100, Math.max(10, remoteHintsOpacity)) / 100 }}
+                        >
+                          {' · '}
+                          {isConfirmStripNav
+                            ? '← / → move · OK to play'
+                            : displayMode === 'category'
+                            ? categoryNames.length > 1
+                              ? '← prev cat · → next cat'
+                              : '← prev · → next'
+                            : displayMode === 'recent'
+                            ? '← prev · → next'
+                            : '← / → switch'}
+                        </span>
+                      )}
+                    </span>
+                  </div>
                 </div>
               )}
 
-              {/* Dynamic indicator showing enabled steps with step number & active mode */}
-              <div className="mt-2 flex items-center justify-center gap-3">
-                {enabledSteps.map((stepNum) => {
-                  const active = displayStep === stepNum;
-                  const label = `${stepNum} · ${stepModeTitle(modeForStep(stepNum))}`;
-                  return (
-                    <button
-                      key={`${stepNum}-${label}`}
-                      type="button"
-                      onClick={() => {
-                        if (modeForStep(stepNum) === 'category') {
-                          setStripCategory(getDisplayCategory(channel, categoryMap, brandByChannelId));
-                        }
-                        setDownStep(stepNum);
-                        setPendingSwitch((prev) => (prev ? { ...prev, step: stepNum } : prev));
-                        bumpControlsTimer(false);
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] transition-all duration-200 ease-out ${
-                        active ? 'font-bold text-white' : 'font-medium text-[#9b9ba8] hover:text-white'
-                      }`}
-                    >
-                      <span
-                        className={`rounded-full transition-all duration-200 ease-out ${
-                          active ? `h-1.5 w-1.5 ${accentClass}` : 'h-1 w-1 bg-white/30'
+              {/* Segmented pill bar indicator showing enabled steps */}
+              <div className="mt-2.5 flex items-center justify-center">
+                <div className="inline-flex items-center gap-0.5 rounded-full border border-white/12 bg-[#101016]/85 p-[3px] backdrop-blur-sm">
+                  {enabledSteps.map((stepNum) => {
+                    const active = displayStep === stepNum;
+                    const modeLabel = stepModeTitle(modeForStep(stepNum));
+                    return (
+                      <button
+                        key={`${stepNum}-${modeLabel}`}
+                        type="button"
+                        onClick={() => {
+                          if (modeForStep(stepNum) === 'category') {
+                            setStripCategory(getDisplayCategory(channel, categoryMap, brandByChannelId));
+                          }
+                          setDownStep(stepNum);
+                          setPendingSwitch((prev) => (prev ? { ...prev, step: stepNum } : prev));
+                          bumpControlsTimer(false);
+                        }}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[10.5px] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                          active
+                            ? `${accentClass} font-bold text-white shadow-sm`
+                            : 'font-medium text-white/60 hover:bg-white/8 hover:text-white'
                         }`}
-                      />
-                      {label}
-                    </button>
-                  );
-                })}
+                      >
+                        <span
+                          className={`text-[10px] font-bold tabular-nums ${
+                            active ? 'text-white/90' : 'text-white/40'
+                          }`}
+                        >
+                          {stepNum}
+                        </span>
+                        <span>{modeLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               </>
               )}

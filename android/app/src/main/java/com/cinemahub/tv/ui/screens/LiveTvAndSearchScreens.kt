@@ -7,15 +7,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,9 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -476,6 +484,11 @@ fun PlaylistsIptvScreen(
     val scanBatchLabel = if (dynamicBatchCount > 0) "Scan $dynamicBatchCount" else "Scan All"
     val rescanBatchLabel = if (dynamicBatchCount > 0) "Rescan $dynamicBatchCount" else "Rescan All"
     val nowMs = System.currentTimeMillis()
+    val panelBg = if (isInc) Color(0xFF101018) else Color(0xFF111116)
+    val panelBorder = Color.White.copy(alpha = 0.12f)
+    val subPanelBg = if (isInc) Color(0xFF090912) else Color(0xFF0B0B10)
+    val subPanelBorder = Color.White.copy(alpha = 0.10f)
+    val tier1Accent = if (isInc) IncognitoAccent else CinemaRed
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -485,35 +498,110 @@ fun PlaylistsIptvScreen(
             top = if (embeddedInProfile) 8.dp else 18.dp,
             bottom = 28.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        // Header + Two Top Tabs (All Channels default, Playlists management second)
+        // Header + Tier 1 Connected Open-Bottom Tabs (All Channels default | Playlists)
         item(key = "header_and_top_tabs") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = if (isInc) "$profileLabel Playlists" else "Playlists & Channels",
-                            color = CinemaText,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
+                    Text(
+                        text = if (isInc) "$profileLabel Playlists" else "Playlists & Channels",
+                        color = CinemaText,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isInc) {
+                            "M3U links & channels here stay isolated inside $profileLabel."
+                        } else {
+                            "Browse channels by status & category, review frequent failures, or manage playlists."
+                        },
+                        color = CinemaMuted,
+                        fontSize = 12.sp
+                    )
+                }
+
+                // Connected Tab Strip overlapping the panel's top hairline border
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .drawBehind {
+                                val strokePx = 1.dp.toPx()
+                                drawRect(color = panelBg)
+                                drawLine(
+                                    color = panelBorder,
+                                    start = Offset(0f, strokePx / 2f),
+                                    end = Offset(size.width, strokePx / 2f),
+                                    strokeWidth = strokePx
+                                )
+                                drawLine(
+                                    color = panelBorder,
+                                    start = Offset(strokePx / 2f, 0f),
+                                    end = Offset(strokePx / 2f, size.height),
+                                    strokeWidth = strokePx
+                                )
+                                drawLine(
+                                    color = panelBorder,
+                                    start = Offset(size.width - strokePx / 2f, 0f),
+                                    end = Offset(size.width - strokePx / 2f, size.height),
+                                    strokeWidth = strokePx
+                                )
+                            }
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 13.dp)
+                            .zIndex(2f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        PlaylistUnderlineTab(
+                            label = "All Channels",
+                            countText = "${allCombinedChannels.size}",
+                            selected = activeTopTab == "channels",
+                            accent = tier1Accent,
+                            panelBg = panelBg,
+                            borderColor = panelBorder,
+                            modifier = Modifier.focusRequester(topChannelsTabFocus),
+                            onClick = { activeTopTab = "channels" }
                         )
-                        Text(
-                            text = if (isInc) {
-                                "M3U links & channels here stay isolated inside $profileLabel."
+                        PlaylistUnderlineTab(
+                            label = "Playlists",
+                            countText = if (deletedPlaylists.isNotEmpty()) {
+                                "${playlists.size} · ${deletedPlaylists.size} deleted"
                             } else {
-                                "Browse channels by status & category, review frequent failures, or manage playlists."
+                                "${playlists.size}"
                             },
-                            color = CinemaMuted,
-                            fontSize = 12.sp
+                            selected = activeTopTab == "playlists",
+                            accent = tier1Accent,
+                            panelBg = panelBg,
+                            borderColor = panelBorder,
+                            onClick = { activeTopTab = "playlists" }
                         )
                     }
-                    if (activeTopTab == "playlists") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }
+            }
+        }
+
+        if (activeTopTab == "playlists") {
+            // Action Toolbar right below the top tabs INSIDE the Playlists panel
+            item(key = "playlists_toolbar") {
+                Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             TvActionButton(
                                 label = "Add Link",
                                 primary = true,
@@ -523,51 +611,27 @@ fun PlaylistsIptvScreen(
                             )
                             TvActionButton(label = "Import Files", onClick = onPickFile)
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.08f))
+                        )
                     }
                 }
-
-                // 2 Top Tabs: All Channels (default) & Playlists
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF101015))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TvFilterChip(
-                        label = "All Channels (${allCombinedChannels.size})",
-                        selected = activeTopTab == "channels",
-                        onClick = { activeTopTab = "channels" },
-                        accent = if (isInc) IncognitoAccent else CinemaRed,
-                        modifier = Modifier.focusRequester(topChannelsTabFocus)
-                    )
-                    TvFilterChip(
-                        label = if (deletedPlaylists.isNotEmpty()) {
-                            "Playlists (${playlists.size} · ${deletedPlaylists.size} deleted)"
-                        } else {
-                            "Playlists (${playlists.size})"
-                        },
-                        selected = activeTopTab == "playlists",
-                        onClick = { activeTopTab = "playlists" },
-                        accent = if (isInc) IncognitoAccent else CinemaRed
-                    )
-                }
             }
-        }
 
-        if (activeTopTab == "playlists") {
             // Dynamic batch scan bar inside Playlists tab
             if (hasEnabledPlaylists || scanProgress.active) {
                 item(key = "scan_bar") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isInc) IncognitoSurface else CinemaSurface)
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isInc) IncognitoSurface else CinemaSurface)
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -693,6 +757,7 @@ fun PlaylistsIptvScreen(
                             }
                         }
                     }
+                    }
                 }
             }
 
@@ -701,15 +766,16 @@ fun PlaylistsIptvScreen(
                     val detectedLinks = remember(newUrl, newName) {
                         CatalogData.extractPlaylistLinks(newUrl, newName)
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isInc) IncognitoSurface else CinemaSurface)
-                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isInc) IncognitoSurface else CinemaSurface)
+                                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -775,15 +841,18 @@ fun PlaylistsIptvScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
             if (playlists.isEmpty()) {
                 item(key = "no_playlists") {
-                    EmptyNoticeCard(
-                        title = "No active playlists",
-                        message = "Add an M3U link, import a local .m3u / .m3u8 file, or restore a playlist from Recently Deleted below."
-                    )
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 10.dp)) {
+                        EmptyNoticeCard(
+                            title = "No active playlists",
+                            message = "Add an M3U link, import a local .m3u / .m3u8 file, or restore a playlist from Recently Deleted below."
+                        )
+                    }
                 }
             } else {
                 items(playlists, key = { "pl_${it.id}" }) { pl ->
@@ -794,15 +863,16 @@ fun PlaylistsIptvScreen(
                         pl.channelCount <= 500 -> "Scan ${pl.channelCount}"
                         else -> "Scan 500"
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isInc) IncognitoSurface else CinemaSurface)
-                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isInc) IncognitoSurface else CinemaSurface)
+                                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         if (isEditing) {
                             TvTextField(value = editName, onValueChange = { editName = it }, placeholder = "Playlist name")
                             if (pl.sourceType == "url") {
@@ -903,43 +973,44 @@ fun PlaylistsIptvScreen(
                             }
                         }
                     }
+                    }
                 }
             }
 
             // 7-day Recently Deleted undo bin
             if (deletedPlaylists.isNotEmpty()) {
                 item(key = "deleted_header") {
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Recently Deleted (${deletedPlaylists.size})",
-                            color = CinemaText,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Kept inactive for ${CatalogData.DELETED_PLAYLIST_RETENTION_DAYS} days before automatic removal. Restore or delete permanently.",
-                            color = CinemaMuted,
-                            fontSize = 11.5.sp
-                        )
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, topPadding = 8.dp, bottomPadding = 8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Recently Deleted (${deletedPlaylists.size})",
+                                color = CinemaText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Kept inactive for ${CatalogData.DELETED_PLAYLIST_RETENTION_DAYS} days before automatic removal. Restore or delete permanently.",
+                                color = CinemaMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
                 items(deletedPlaylists, key = { "del_${it.playlist.id}" }) { entry ->
                     val pl = entry.playlist
                     val remainingMs = (entry.deletedAt + CatalogData.DELETED_PLAYLIST_RETENTION_MS - nowMs).coerceAtLeast(0L)
                     val daysLeft = kotlin.math.ceil(remainingMs.toDouble() / 86_400_000.0).toInt().coerceAtLeast(0)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF1A1416))
-                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1A1416))
+                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -988,134 +1059,208 @@ fun PlaylistsIptvScreen(
                             )
                         }
                     }
+                    }
                 }
             }
         } else {
-            // TAB 1: ALL CHANNELS (5 status sub-tabs + per-tab category strip)
+            // TAB 1: ALL CHANNELS (5 connected status sub-tabs opening into Category + Channel List)
             item(key = "channels_controls") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TvTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = "Search all channels (working, offline, hidden, failures)...",
-                            imeAction = ImeAction.Search,
-                            focusRequester = searchFieldFocus,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (searchQuery.isNotEmpty()) {
-                            TvActionButton(
-                                label = "Clear",
-                                onClick = {
-                                    searchQuery = ""
-                                    requestSoon(searchFieldFocus)
-                                }
-                            )
-                        }
-                    }
-
-                    if (trimmedQuery.isNotEmpty()) {
-                        Text(
-                            text = "Searching all channels · ${shownChannels.size} found",
-                            color = CinemaMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    // 5 status sub-tabs
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        item {
-                            TvFilterChip(
-                                label = "All (${allCombinedChannels.size})",
-                                selected = trimmedQuery.isEmpty() && statusFilter == "all",
-                                onClick = {
-                                    searchQuery = ""
-                                    statusFilter = "all"
-                                    selectedSubCategory = "All"
-                                },
-                                accent = if (isInc) IncognitoAccent else CinemaText
-                            )
-                        }
-                        item {
-                            TvFilterChip(
-                                label = "Working (${workingChannels.size})",
-                                selected = trimmedQuery.isEmpty() && statusFilter == "working",
-                                onClick = {
-                                    searchQuery = ""
-                                    statusFilter = "working"
-                                    selectedSubCategory = "All"
-                                },
-                                accent = if (isInc) IncognitoAccent else CinemaText
-                            )
-                        }
-                        item {
-                            TvFilterChip(
-                                label = "Not Working (${nonWorkingChannels.size})",
-                                selected = trimmedQuery.isEmpty() && statusFilter == "offline",
-                                onClick = {
-                                    searchQuery = ""
-                                    statusFilter = "offline"
-                                    selectedSubCategory = "All"
-                                },
-                                accent = if (isInc) IncognitoAccent else CinemaText,
-                                modifier = Modifier.focusRequester(nonWorkingTabFocus)
-                            )
-                        }
-                        item {
-                            TvFilterChip(
-                                label = "Hidden (${hiddenChannels.size})",
-                                selected = trimmedQuery.isEmpty() && statusFilter == "hidden",
-                                onClick = {
-                                    searchQuery = ""
-                                    statusFilter = "hidden"
-                                    selectedSubCategory = "All"
-                                },
-                                accent = if (isInc) IncognitoAccent else CinemaText,
-                                modifier = Modifier.focusRequester(hiddenTabFocus)
-                            )
-                        }
-                        item {
-                            TvFilterChip(
-                                label = "Recent Failures (${recentFailureChannels.size})",
-                                selected = trimmedQuery.isEmpty() && statusFilter == "failures",
-                                onClick = {
-                                    searchQuery = ""
-                                    statusFilter = "failures"
-                                    selectedSubCategory = "All"
-                                },
-                                accent = Color(0xFFF59E0B),
-                                modifier = Modifier.focusRequester(failuresTabFocus)
-                            )
-                        }
-                    }
-
-                    // Per-sub-tab Category strip (pressing Down from any sub-tab lands directly here)
-                    if (trimmedQuery.isEmpty() && subTabCategories.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+                Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 0.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            item(key = "subcat_all") {
-                                TvFilterChip(
-                                    label = "All Categories (${subTabChannels.size})",
-                                    selected = effectiveSubCategory == "All",
-                                    onClick = { selectedSubCategory = "All" },
-                                    accent = if (isInc) IncognitoAccent else accent
+                            TvTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = "Search all channels (working, offline, hidden, failures)...",
+                                imeAction = ImeAction.Search,
+                                focusRequester = searchFieldFocus,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (searchQuery.isNotEmpty()) {
+                                TvActionButton(
+                                    label = "Clear",
+                                    onClick = {
+                                        searchQuery = ""
+                                        requestSoon(searchFieldFocus)
+                                    }
                                 )
                             }
-                            items(subTabCategories, key = { "subcat_${statusFilter}_${it.first}" }) { (catName, count) ->
-                                TvFilterChip(
-                                    label = "$catName ($count)",
-                                    selected = effectiveSubCategory == catName,
-                                    onClick = { selectedSubCategory = catName },
-                                    accent = if (isInc) IncognitoAccent else accent
+                        }
+
+                        if (trimmedQuery.isNotEmpty()) {
+                            Text(
+                                text = "Searching all channels · ${shownChannels.size} found",
+                                color = CinemaMuted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+
+                        // Tier 2: Connected Open-Border Status Sub-Tabs
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .drawBehind {
+                                        val strokePx = 1.dp.toPx()
+                                        drawRect(color = subPanelBg)
+                                        drawLine(
+                                            color = subPanelBorder,
+                                            start = Offset(0f, strokePx / 2f),
+                                            end = Offset(size.width, strokePx / 2f),
+                                            strokeWidth = strokePx
+                                        )
+                                        drawLine(
+                                            color = subPanelBorder,
+                                            start = Offset(strokePx / 2f, 0f),
+                                            end = Offset(strokePx / 2f, size.height),
+                                            strokeWidth = strokePx
+                                        )
+                                        drawLine(
+                                            color = subPanelBorder,
+                                            start = Offset(size.width - strokePx / 2f, 0f),
+                                            end = Offset(size.width - strokePx / 2f, size.height),
+                                            strokeWidth = strokePx
+                                        )
+                                    }
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(bottom = 9.dp)
+                                    .zIndex(2f),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                PlaylistStatusPillTab(
+                                    label = "All",
+                                    countText = "${allCombinedChannels.size}",
+                                    selected = trimmedQuery.isEmpty() && statusFilter == "all",
+                                    accent = tier1Accent,
+                                    panelBg = subPanelBg,
+                                    borderColor = subPanelBorder,
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "all"
+                                        selectedSubCategory = "All"
+                                    }
+                                )
+                                PlaylistStatusPillTab(
+                                    label = "Working",
+                                    countText = "${workingChannels.size}",
+                                    selected = trimmedQuery.isEmpty() && statusFilter == "working",
+                                    accent = Color(0xFF10B981),
+                                    panelBg = subPanelBg,
+                                    borderColor = subPanelBorder,
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "working"
+                                        selectedSubCategory = "All"
+                                    }
+                                )
+                                PlaylistStatusPillTab(
+                                    label = "Not Working",
+                                    countText = "${nonWorkingChannels.size}",
+                                    selected = trimmedQuery.isEmpty() && statusFilter == "offline",
+                                    accent = Color(0xFFF43F5E),
+                                    panelBg = subPanelBg,
+                                    borderColor = subPanelBorder,
+                                    modifier = Modifier.focusRequester(nonWorkingTabFocus),
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "offline"
+                                        selectedSubCategory = "All"
+                                    }
+                                )
+                                PlaylistStatusPillTab(
+                                    label = "Hidden",
+                                    countText = "${hiddenChannels.size}",
+                                    selected = trimmedQuery.isEmpty() && statusFilter == "hidden",
+                                    accent = Color(0xFF94A3B8),
+                                    panelBg = subPanelBg,
+                                    borderColor = subPanelBorder,
+                                    modifier = Modifier.focusRequester(hiddenTabFocus),
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "hidden"
+                                        selectedSubCategory = "All"
+                                    }
+                                )
+                                PlaylistStatusPillTab(
+                                    label = "Recent Failures",
+                                    countText = "${recentFailureChannels.size}",
+                                    selected = trimmedQuery.isEmpty() && statusFilter == "failures",
+                                    accent = Color(0xFFF59E0B),
+                                    panelBg = subPanelBg,
+                                    borderColor = subPanelBorder,
+                                    modifier = Modifier.focusRequester(failuresTabFocus),
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "failures"
+                                        selectedSubCategory = "All"
+                                    }
+                                )
+                            }
+                        }
+
+                        // Tier 3: Quiet labeled Category row inside connected sub-panel
+                        if (trimmedQuery.isEmpty() && subTabCategories.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .subPanelRow(subPanelBg, subPanelBorder, bottomPadding = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Category",
+                                        color = CinemaMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        item(key = "subcat_all") {
+                                            PlaylistCategoryChip(
+                                                label = "All Categories",
+                                                countText = "${subTabChannels.size}",
+                                                selected = effectiveSubCategory == "All",
+                                                accent = if (isInc) IncognitoAccent else accent,
+                                                onClick = { selectedSubCategory = "All" }
+                                            )
+                                        }
+                                        items(subTabCategories, key = { "subcat_${statusFilter}_${it.first}" }) { (catName, count) ->
+                                            PlaylistCategoryChip(
+                                                label = catName,
+                                                countText = "$count",
+                                                selected = effectiveSubCategory == catName,
+                                                accent = if (isInc) IncognitoAccent else accent,
+                                                onClick = { selectedSubCategory = catName }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(Color.White.copy(alpha = 0.06f))
                                 )
                             }
                         }
@@ -1125,17 +1270,21 @@ fun PlaylistsIptvScreen(
 
             if (shownChannels.isEmpty()) {
                 item(key = "channels_empty") {
-                    Text(
-                        text = when {
-                            trimmedQuery.isNotEmpty() -> "No channels matched \"$searchQuery\"."
-                            statusFilter == "failures" -> "No working channels have 2+ live playback failures yet."
-                            statusFilter == "hidden" -> "No hidden channels right now. Channels you hide appear here newest-first for easy undo."
-                            else -> "No channels in this list yet."
-                        },
-                        color = CinemaMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 0.dp)) {
+                        Box(modifier = Modifier.subPanelRow(subPanelBg, subPanelBorder, bottomPadding = 12.dp)) {
+                            Text(
+                                text = when {
+                                    trimmedQuery.isNotEmpty() -> "No channels matched \"$searchQuery\"."
+                                    statusFilter == "failures" -> "No working channels have 2+ live playback failures yet."
+                                    statusFilter == "hidden" -> "No hidden channels right now. Channels you hide appear here newest-first for easy undo."
+                                    else -> "No channels in this list yet."
+                                },
+                                color = CinemaMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             } else {
                 val cappedRows = shownChannels.distinctBy { it.id }.take(150)
@@ -1155,15 +1304,17 @@ fun PlaylistsIptvScreen(
                         ch.status == ChannelStatus.UNTESTED -> Color(0xFF475569)
                         else -> Color(0xFF6B7280)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isInc) IncognitoSurface else CinemaSurface)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 0.dp)) {
+                        Box(modifier = Modifier.subPanelRow(subPanelBg, subPanelBorder, bottomPadding = 8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isInc) IncognitoSurface else CinemaSurface)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1266,8 +1417,19 @@ fun PlaylistsIptvScreen(
                             }
                         }
                     }
+                    }
                 }
             }
+
+            item(key = "subpanel_bottom_cap") {
+                Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 2.dp)) {
+                    PanelBottomCap(bg = subPanelBg, borderColor = subPanelBorder, height = 10.dp, cornerRadius = 10.dp)
+                }
+            }
+        }
+
+        item(key = "panel_bottom_cap") {
+            PanelBottomCap(bg = panelBg, borderColor = panelBorder, height = 12.dp, cornerRadius = 12.dp)
         }
     }
 }
@@ -1927,5 +2089,347 @@ fun IncognitoWorkspaceScreen(
                 }
             }
         }
+    }
+}
+
+private fun Modifier.outerPanelRow(
+    bg: Color,
+    borderColor: Color,
+    topPadding: Dp = 0.dp,
+    bottomPadding: Dp = 10.dp
+): Modifier = this
+    .fillMaxWidth()
+    .drawBehind {
+        val strokePx = 1.dp.toPx()
+        drawRect(color = bg)
+        drawLine(
+            color = borderColor,
+            start = Offset(strokePx / 2f, 0f),
+            end = Offset(strokePx / 2f, size.height),
+            strokeWidth = strokePx
+        )
+        drawLine(
+            color = borderColor,
+            start = Offset(size.width - strokePx / 2f, 0f),
+            end = Offset(size.width - strokePx / 2f, size.height),
+            strokeWidth = strokePx
+        )
+    }
+    .padding(start = 14.dp, end = 14.dp, top = topPadding, bottom = bottomPadding)
+
+private fun Modifier.subPanelRow(
+    bg: Color,
+    borderColor: Color,
+    bottomPadding: Dp = 8.dp
+): Modifier = this
+    .fillMaxWidth()
+    .drawBehind {
+        val strokePx = 1.dp.toPx()
+        drawRect(color = bg)
+        drawLine(
+            color = borderColor,
+            start = Offset(strokePx / 2f, 0f),
+            end = Offset(strokePx / 2f, size.height),
+            strokeWidth = strokePx
+        )
+        drawLine(
+            color = borderColor,
+            start = Offset(size.width - strokePx / 2f, 0f),
+            end = Offset(size.width - strokePx / 2f, size.height),
+            strokeWidth = strokePx
+        )
+    }
+    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = bottomPadding)
+
+@Composable
+private fun PanelBottomCap(
+    bg: Color,
+    borderColor: Color,
+    height: Dp = 12.dp,
+    cornerRadius: Dp = 12.dp
+) {
+    val shape = RoundedCornerShape(bottomStart = cornerRadius, bottomEnd = cornerRadius)
+    Spacer(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .background(bg, shape)
+            .drawBehind {
+                val strokePx = 1.dp.toPx()
+                drawLine(
+                    color = borderColor,
+                    start = Offset(strokePx / 2f, 0f),
+                    end = Offset(strokePx / 2f, size.height),
+                    strokeWidth = strokePx
+                )
+                drawLine(
+                    color = borderColor,
+                    start = Offset(size.width - strokePx / 2f, 0f),
+                    end = Offset(size.width - strokePx / 2f, size.height),
+                    strokeWidth = strokePx
+                )
+                drawLine(
+                    color = borderColor,
+                    start = Offset(0f, size.height - strokePx / 2f),
+                    end = Offset(size.width, size.height - strokePx / 2f),
+                    strokeWidth = strokePx
+                )
+            }
+    )
+}
+
+@Composable
+private fun PlaylistUnderlineTab(
+    label: String,
+    countText: String,
+    selected: Boolean,
+    accent: Color,
+    panelBg: Color = Color(0xFF111116),
+    borderColor: Color = Color.White.copy(alpha = 0.12f),
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val textColor by animateColorAsState(
+        targetValue = when {
+            focused -> Color.White
+            selected -> Color.White
+            else -> Color(0xFF9E9EAA)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "pl_tab_text"
+    )
+    val tabShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    val sideStroke = if (focused) Color.White else borderColor
+    val topBarColor = if (focused) Color.White else accent
+
+    Row(
+        modifier = modifier
+            .zIndex(if (selected) 3f else if (focused) 2f else 0f)
+            .offset(y = if (selected) 1.dp else 0.dp)
+            .clip(tabShape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(panelBg, tabShape)
+                        .drawBehind {
+                            val strokePx = 1.dp.toPx()
+                            val accentPx = 2.5.dp.toPx()
+                            drawLine(
+                                color = sideStroke,
+                                start = Offset(strokePx / 2f, 0f),
+                                end = Offset(strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawLine(
+                                color = sideStroke,
+                                start = Offset(size.width - strokePx / 2f, 0f),
+                                end = Offset(size.width - strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawRect(
+                                color = topBarColor,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, accentPx)
+                            )
+                            drawRect(
+                                color = panelBg,
+                                topLeft = Offset(strokePx, size.height - 2.dp.toPx()),
+                                size = Size(size.width - strokePx * 2f, 2.5.dp.toPx())
+                            )
+                        }
+                } else {
+                    Modifier
+                        .padding(bottom = 4.dp)
+                        .background(
+                            if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (focused) Color.White.copy(alpha = 0.7f) else Color.Transparent,
+                            shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                        )
+                }
+            )
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(onClick = onClick)
+            .padding(
+                start = 18.dp,
+                end = 18.dp,
+                top = 10.dp,
+                bottom = if (selected) 11.dp else 9.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+        Text(
+            text = countText,
+            color = if (selected) Color.White.copy(alpha = 0.75f) else Color(0xFF7F7F8D),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PlaylistStatusPillTab(
+    label: String,
+    countText: String,
+    selected: Boolean,
+    accent: Color,
+    panelBg: Color = Color(0xFF0B0B10),
+    borderColor: Color = Color.White.copy(alpha = 0.10f),
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val tabShape = RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp)
+    val sideStroke = if (focused) Color.White else borderColor
+    val topBarColor = if (focused) Color.White else accent
+
+    Row(
+        modifier = modifier
+            .zIndex(if (selected) 3f else if (focused) 2f else 0f)
+            .offset(y = if (selected) 1.dp else 0.dp)
+            .clip(tabShape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(panelBg, tabShape)
+                        .drawBehind {
+                            val strokePx = 1.dp.toPx()
+                            val accentPx = 2.dp.toPx()
+                            drawLine(
+                                color = sideStroke,
+                                start = Offset(strokePx / 2f, 0f),
+                                end = Offset(strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawLine(
+                                color = sideStroke,
+                                start = Offset(size.width - strokePx / 2f, 0f),
+                                end = Offset(size.width - strokePx / 2f, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawRect(
+                                color = topBarColor,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, accentPx)
+                            )
+                            drawRect(
+                                color = panelBg,
+                                topLeft = Offset(strokePx, size.height - 2.dp.toPx()),
+                                size = Size(size.width - strokePx * 2f, 2.5.dp.toPx())
+                            )
+                        }
+                } else {
+                    Modifier
+                        .padding(bottom = 3.dp)
+                        .background(
+                            if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (focused) Color.White.copy(alpha = 0.7f) else Color.Transparent,
+                            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                        )
+                }
+            )
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(onClick = onClick)
+            .padding(
+                start = 13.dp,
+                end = 13.dp,
+                top = 8.dp,
+                bottom = if (selected) 9.dp else 7.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected || focused) Color.White else Color(0xFF9E9EAA),
+            fontSize = 12.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+        Text(
+            text = countText,
+            color = if (selected) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.42f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PlaylistCategoryChip(
+    label: String,
+    countText: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused -> Color(0xFFF5F5F8)
+            selected -> accent.copy(alpha = 0.16f)
+            else -> Color(0xFF15151C)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "pl_cat_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> Color.White
+            selected -> accent.copy(alpha = 0.72f)
+            else -> Color.White.copy(alpha = 0.10f)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "pl_cat_border"
+    )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(7.dp))
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(
+            text = label,
+            color = when {
+                focused -> Color(0xFF0E0E12)
+                selected -> Color.White
+                else -> Color.White.copy(alpha = 0.78f)
+            },
+            fontSize = 11.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = countText,
+            color = if (focused) Color(0xFF0E0E12).copy(alpha = 0.65f) else CinemaMuted.copy(alpha = 0.78f),
+            fontSize = 10.5.sp,
+            maxLines = 1
+        )
     }
 }
