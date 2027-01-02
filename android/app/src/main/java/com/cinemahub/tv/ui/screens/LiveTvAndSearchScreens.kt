@@ -1420,6 +1420,7 @@ fun PlaylistsIptvScreen(
                     }
                 }
             }
+            }
 
             item(key = "subpanel_bottom_cap") {
                 Box(modifier = Modifier.outerPanelRow(panelBg, panelBorder, bottomPadding = 2.dp)) {
