@@ -303,9 +303,9 @@ export function SettingsView({
 
   return (
     <div className="space-y-4 pl-6 pr-7 pt-[18px] pb-8">
-      {/* Header + Connected Open-Border Tab Bar */}
-      <div>
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+      {/* Header + Clean Underline Tab Bar */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-[22px] font-bold tracking-tight text-[#f5f5f7]">
               Settings
@@ -326,47 +326,40 @@ export function SettingsView({
         <nav
           role="tablist"
           aria-label="Settings sections"
-          className="relative z-10 flex flex-wrap items-end gap-1.5"
+          className="border-b border-white/10"
         >
-          {SETTINGS_TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative shrink-0 whitespace-nowrap rounded-t-xl px-4 py-2.5 text-[12.5px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${
-                  active
-                    ? 'z-20 -mb-px border-x border-t border-white/12 bg-[#111116] pb-[11px] font-bold text-white'
-                    : 'mb-1 border-x border-t border-transparent bg-transparent font-medium text-[#9e9eaa] hover:bg-white/[0.04] hover:text-white'
-                }`}
-              >
-                {active && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] rounded-t-xl bg-[#e50914]"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 -bottom-[2px] h-[3px] bg-[#111116]"
-                    />
-                  </>
-                )}
-                {tab.label}
-              </button>
-            );
-          })}
+          <div className="flex flex-wrap items-end gap-6">
+            {SETTINGS_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`group relative shrink-0 whitespace-nowrap px-1 pb-2.5 pt-1.5 text-[13.5px] outline-none transition-colors duration-150 focus-visible:text-white ${
+                    active
+                      ? 'font-bold text-white'
+                      : 'font-medium text-[#a1a1ad] hover:text-white'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute inset-x-0 bottom-0 h-[2.5px] rounded-full transition-opacity duration-200 ${
+                      active
+                        ? 'bg-[#e50914] opacity-100'
+                        : 'bg-white/60 opacity-0 group-focus-visible:opacity-100'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
         </nav>
+      </div>
 
-        {/* Connected Outer Settings Panel */}
-        <div
-          className={`space-y-4 rounded-b-xl rounded-tr-xl border border-white/12 bg-[#111116] p-4 ${
-            activeTab === 'filters' ? 'rounded-tl-none' : 'rounded-tl-xl'
-          }`}
-        >
       {/* TAB 1: FILTERS & SIDEBAR */}
       {activeTab === 'filters' && (
         <div className="space-y-4">
@@ -1844,8 +1837,6 @@ export function SettingsView({
           </div>
         </div>
       )}
-        </div>
-      </div>
 
       {folderDialogOpen && (
         <BackupFolderPickerDialog
