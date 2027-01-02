@@ -18,6 +18,7 @@ interface ChannelShelfProps {
   size: ThumbnailSize;
   initialLimit?: number;
   stepSize?: number;
+  ensureChannelId?: string | null;
   headerActionLabel?: string;
   onHeaderAction?: () => void;
   getSubtitleExtra?: (channel: IptvChannel) => string | undefined;
@@ -37,6 +38,7 @@ export function ChannelShelf({
   size,
   initialLimit = HOME_ROW_INITIAL,
   stepSize = HOME_ROW_STEP,
+  ensureChannelId = null,
   headerActionLabel,
   onHeaderAction,
   getSubtitleExtra,
@@ -68,6 +70,14 @@ export function ChannelShelf({
       return prev;
     });
   }, [channels.length, initialLimit]);
+
+  useEffect(() => {
+    if (!ensureChannelId) return;
+    const idx = channels.findIndex((c) => c.id === ensureChannelId);
+    if (idx >= 0) {
+      setLimit((prev) => (idx + 1 > prev ? Math.min(channels.length, idx + 4) : prev));
+    }
+  }, [channels, ensureChannelId]);
 
   const loadMore = useCallback(() => {
     setLimit((prev) => (prev >= channels.length ? prev : Math.min(channels.length, prev + stepSize)));
@@ -102,6 +112,25 @@ export function ChannelShelf({
     const distance = Math.max(360, Math.round(el.clientWidth * 0.78));
     el.scrollBy({ left: direction * distance, behavior: 'smooth' });
   };
+
+  const handleCardFocus = useCallback(
+    (idx: number, el: HTMLElement | null) => {
+      if (hasMore && idx >= effectiveLimit - 3) {
+        loadMore();
+      }
+      const scroller = scrollRef.current;
+      if (!scroller || !el) return;
+      const sRect = scroller.getBoundingClientRect();
+      const cRect = el.getBoundingClientRect();
+      const margin = 24;
+      if (cRect.left < sRect.left + margin) {
+        scroller.scrollBy({ left: cRect.left - (sRect.left + margin), behavior: 'smooth' });
+      } else if (cRect.right > sRect.right - margin) {
+        scroller.scrollBy({ left: cRect.right - (sRect.right - margin), behavior: 'smooth' });
+      }
+    },
+    [effectiveLimit, hasMore, loadMore]
+  );
 
   if (channels.length === 0) return null;
 
@@ -140,8 +169,12 @@ export function ChannelShelf({
             compact ? 'gap-3' : large ? 'gap-5' : 'gap-4'
           }`}
         >
-          {visibleChannels.map((ch) => (
-            <div key={ch.id} className={cardWidthClass}>
+          {visibleChannels.map((ch, idx) => (
+            <div
+              key={ch.id}
+              className={cardWidthClass}
+              onFocusCapture={(e) => handleCardFocus(idx, e.currentTarget)}
+            >
               <ChannelCard
                 channel={ch}
                 isFavorite={favorites.has(ch.id)}

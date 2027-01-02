@@ -26,7 +26,6 @@ import {
 import { WatchView } from './components/WatchView';
 import {
   APK_DOWNLOAD_URL,
-  MAX_RECENT_DISPLAY,
   buildDisplayCategories,
   detectBrandGroups,
   extractChannelBrandKey,
@@ -77,6 +76,9 @@ export default function App() {
   const backExitTimerRef = useRef<number | null>(null);
   const prevScanActiveRef = useRef(false);
   const scanStopFocusedRef = useRef(false);
+  const pendingHomeFocusIdRef = useRef<string | null>(null);
+  const lastWatchedChannelIdRef = useRef<string | null>(null);
+  const [returnFocusChannelId, setReturnFocusChannelId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sidebarExpanded) setSidebarMoreOpen(false);
@@ -178,13 +180,16 @@ export default function App() {
       store.recentIds
         .map((id) => workingById.get(id))
         .filter((c): c is IptvChannel => c !== undefined)
-        .slice(0, MAX_RECENT_DISPLAY),
-    [store.recentIds, workingById]
+        .slice(0, store.recentWatchLimit),
+    [store.recentIds, store.recentWatchLimit, workingById]
   );
 
   const frequentWorking = useMemo(
-    () => store.frequentChannels.filter((ch) => workingById.has(ch.id)),
-    [store.frequentChannels, workingById]
+    () =>
+      store.frequentChannels
+        .filter((ch) => workingById.has(ch.id))
+        .slice(0, store.frequentWatchLimit),
+    [store.frequentChannels, store.frequentWatchLimit, workingById]
   );
 
   const settingsBrandGroups = useMemo(() => {
@@ -370,6 +375,52 @@ export default function App() {
     }
   }, [nav, scheduleFocusByKey, store.scanProgress.active]);
 
+  // Restore Home focus to the last watched channel inside its own category row
+  useEffect(() => {
+    if (activeWatch !== null || nav !== 'home') return;
+    const targetId = pendingHomeFocusIdRef.current;
+    if (!targetId) return;
+
+    const targetChannel = workingById.get(targetId);
+    const preferredCat = targetChannel ? getDisplayCategory(targetChannel, categoryMap) : null;
+    const preferredKey = preferredCat ? `cat_${preferredCat}_${targetId}` : null;
+
+    let attempts = 0;
+    let timerId: number | null = null;
+
+    const tryRestore = () => {
+      attempts += 1;
+      const preferredEl = preferredKey
+        ? document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(preferredKey)}"]`)
+        : null;
+      const fallbackEl =
+        preferredEl ??
+        document.querySelector<HTMLElement>(`[data-focus-key$="_${CSS.escape(targetId)}"]`);
+
+      if (fallbackEl) {
+        fallbackEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        fallbackEl.focus({ preventScroll: true });
+        pendingHomeFocusIdRef.current = null;
+        setReturnFocusChannelId(null);
+        return;
+      }
+      if (attempts < 8) {
+        timerId = window.setTimeout(tryRestore, 60);
+      } else {
+        pendingHomeFocusIdRef.current = null;
+        setReturnFocusChannelId(null);
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(tryRestore, 40);
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [activeWatch, categoryMap, nav, workingById]);
+
   const pickNeighborId = (ids: string[], targetId: string): string | null => {
     const idx = ids.indexOf(targetId);
     if (idx < 0) return ids[0] ?? null;
@@ -459,15 +510,20 @@ export default function App() {
       nextChannel = ordered.find((c) => c.id !== channelId) ?? null;
     }
 
-    store.hideChannel(scope, channelId);
+    // Switch playback immediately first, then persist hide asynchronously in the background
     if (nextChannel) {
+      lastWatchedChannelIdRef.current = nextChannel.id;
       setActiveWatch({ channel: nextChannel, scope });
     } else {
       setActiveWatch(null);
     }
+    window.setTimeout(() => {
+      store.hideChannel(scope, channelId);
+    }, 0);
   };
 
   const openWatch = (channel: IptvChannel, scope: 'standard' | 'incognito') => {
+    lastWatchedChannelIdRef.current = channel.id;
     store.recordWatch(scope, channel.id);
     if (scope === 'incognito') store.touchProfile2Used();
     setActiveWatch({ channel, scope });
@@ -779,10 +835,19 @@ export default function App() {
           onSaveMultiViewSlots={(ids) => store.setMultiViewSlots(activeWatch.scope, ids)}
           nowTick={store.nowTick}
           incognito={activeWatch.scope === 'incognito'}
-          onBack={() => setActiveWatch(null)}
+          onBack={() => {
+            if (activeWatch.scope === 'standard' && nav === 'home') {
+              const targetId = lastWatchedChannelIdRef.current ?? activeWatch.channel.id;
+              pendingHomeFocusIdRef.current = targetId;
+              setReturnFocusChannelId(targetId);
+            }
+            lastWatchedChannelIdRef.current = null;
+            setActiveWatch(null);
+          }}
           onSelectChannel={(ch) => openWatch(ch, activeWatch.scope)}
           onToggleFavorite={(id) => store.toggleFavorite(activeWatch.scope, id)}
           onHideChannel={(id) => handleHideFromWatch(activeWatch.scope, id)}
+          onRecordChannelFailure={(id) => store.recordChannelFailure(activeWatch.scope, id)}
         />
       </div>
     );
@@ -1039,6 +1104,7 @@ export default function App() {
                     epgMap={store.epgMap}
                     nowTick={store.nowTick}
                     size={store.thumbnailSize}
+                    initialLimit={store.frequentWatchLimit}
                     getSubtitleExtra={(ch) => {
                       const count = store.watchCounts[ch.id] ?? 0;
                       return count > 0 ? `${count}× watched` : undefined;
@@ -1068,7 +1134,7 @@ export default function App() {
                     epgMap={store.epgMap}
                     nowTick={store.nowTick}
                     size={store.thumbnailSize}
-                    initialLimit={MAX_RECENT_DISPLAY}
+                    initialLimit={store.recentWatchLimit}
                     onWatch={(c) => openWatch(c, 'standard')}
                     onToggleFavorite={(id) => store.toggleFavorite('standard', id)}
                     onOpenMenu={(target) => {
@@ -1123,6 +1189,7 @@ export default function App() {
                         epgMap={store.epgMap}
                         nowTick={store.nowTick}
                         size={store.thumbnailSize}
+                        ensureChannelId={returnFocusChannelId}
                         onWatch={(c) => openWatch(c, 'standard')}
                         onToggleFavorite={(id) => store.toggleFavorite('standard', id)}
                         onOpenMenu={(target) => {
@@ -1274,8 +1341,10 @@ export default function App() {
           <PlaylistsView
             scope="standard"
             playlists={store.playlists}
+            deletedPlaylists={store.deletedPlaylists}
             channels={store.channels}
             hiddenChannels={store.hiddenChannels}
+            channelFailureStats={store.channelFailureStats}
             favorites={standardFavSet}
             scanProgress={store.scanProgress}
             onAddUrl={(p) => store.addPlaylistUrl('standard', p)}
@@ -1283,6 +1352,8 @@ export default function App() {
             onAddFiles={(items) => store.addPlaylistFiles('standard', items)}
             onUpdatePlaylist={(id, patch) => store.updatePlaylist('standard', id, patch)}
             onDeletePlaylist={(id) => store.deletePlaylist('standard', id)}
+            onRestoreDeletedPlaylist={(id) => store.restoreDeletedPlaylist('standard', id)}
+            onPermanentlyDeletePlaylist={(id) => store.permanentlyDeletePlaylist('standard', id)}
             onScanPlaylist={(id) =>
               void store.scanScopePlaylists('standard', undefined, id ? new Set([id]) : undefined)
             }
@@ -1290,7 +1361,9 @@ export default function App() {
             onRetestChannel={(ch) => store.retestSingleChannel('standard', ch)}
             onWatchChannel={(c) => openWatch(c, 'standard')}
             onToggleFavorite={(id) => store.toggleFavorite('standard', id)}
+            onHideChannel={(id) => store.hideChannel('standard', id)}
             onUnhideChannel={(id) => store.unhideChannel('standard', id)}
+            onResetFailureStat={(id) => store.resetChannelFailure('standard', id)}
             onResetDefaults={() => store.resetDefaultPlaylists()}
           />
         )}
@@ -1369,10 +1442,12 @@ export default function App() {
             autoDeleteDays={store.profile2AutoDeleteDays}
             lastUsedAt={store.profile2LastUsedAt}
             playlists={store.incPlaylists}
+            deletedPlaylists={store.incDeletedPlaylists}
             channels={store.incChannels}
             workingChannels={store.incWorkingChannels}
             favoriteChannels={store.incFavoriteChannels}
             hiddenChannels={store.incHiddenChannels}
+            channelFailureStats={store.incChannelFailureStats}
             favorites={incFavSet}
             epgMap={store.incEpgMap}
             scanProgress={store.incScanProgress}
@@ -1399,6 +1474,8 @@ export default function App() {
             onAddFiles={(items) => store.addPlaylistFiles('incognito', items)}
             onUpdatePlaylist={(id, patch) => store.updatePlaylist('incognito', id, patch)}
             onDeletePlaylist={(id) => store.deletePlaylist('incognito', id)}
+            onRestoreDeletedPlaylist={(id) => store.restoreDeletedPlaylist('incognito', id)}
+            onPermanentlyDeletePlaylist={(id) => store.permanentlyDeletePlaylist('incognito', id)}
             onScanPlaylist={(id) =>
               void store.scanScopePlaylists('incognito', undefined, id ? new Set([id]) : undefined)
             }
@@ -1406,7 +1483,9 @@ export default function App() {
             onRetestChannel={(ch) => store.retestSingleChannel('incognito', ch)}
             onWatchChannel={(c) => openWatch(c, 'incognito')}
             onToggleFavorite={(id) => store.toggleFavorite('incognito', id)}
+            onHideChannel={(id) => store.hideChannel('incognito', id)}
             onUnhideChannel={(id) => store.unhideChannel('incognito', id)}
+            onResetFailureStat={(id) => store.resetChannelFailure('incognito', id)}
           />
         )}
 

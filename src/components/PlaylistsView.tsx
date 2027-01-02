@@ -6,8 +6,19 @@ import {
   TvFilterChip,
   TvTextField,
 } from './TvControls';
-import { extractPlaylistLinks } from '../data/defaultPlaylists';
-import type { IptvChannel, IptvPlaylist, PlaylistScope, ScanProgress } from '../types/iptv';
+import {
+  DELETED_PLAYLIST_RETENTION_DAYS,
+  DELETED_PLAYLIST_RETENTION_MS,
+  extractPlaylistLinks,
+} from '../data/defaultPlaylists';
+import type {
+  ChannelFailureStat,
+  DeletedPlaylistEntry,
+  IptvChannel,
+  IptvPlaylist,
+  PlaylistScope,
+  ScanProgress,
+} from '../types/iptv';
 
 interface AddFilePayload {
   name: string;
@@ -19,8 +30,10 @@ interface AddFilePayload {
 interface PlaylistsViewProps {
   scope: PlaylistScope;
   playlists: IptvPlaylist[];
+  deletedPlaylists?: DeletedPlaylistEntry[];
   channels: IptvChannel[];
   hiddenChannels?: IptvChannel[];
+  channelFailureStats?: Record<string, ChannelFailureStat>;
   favorites: Set<string>;
   scanProgress: ScanProgress;
   onAddUrl: (payload: { name: string; url: string; epgUrl?: string }) => Promise<{ ok: boolean; error?: string; addedCount?: number; skippedCount?: number }>;
@@ -28,24 +41,31 @@ interface PlaylistsViewProps {
   onAddFiles?: (items: AddFilePayload[]) => Promise<{ ok: boolean; error?: string; count?: number; filesAdded?: number; failedFiles?: string[] }>;
   onUpdatePlaylist: (id: string, patch: { name?: string; url?: string; epgUrl?: string; enabled?: boolean }) => void;
   onDeletePlaylist: (id: string) => void;
+  onRestoreDeletedPlaylist?: (id: string) => void;
+  onPermanentlyDeletePlaylist?: (id: string) => void;
   onScanPlaylist: (id?: string) => void;
   onCancelScan: () => void;
   onRetestChannel: (channel: IptvChannel) => Promise<void>;
   onWatchChannel: (channel: IptvChannel) => void;
   onToggleFavorite: (channelId: string) => void;
+  onHideChannel?: (channelId: string) => void;
   onUnhideChannel?: (channelId: string) => void;
+  onResetFailureStat?: (channelId: string) => void;
   onResetDefaults?: () => void;
   profileLabel?: string;
   embeddedInProfile?: boolean;
 }
 
-type ChannelTab = 'all' | 'offline' | 'restricted' | 'working' | 'hidden';
+type TopTab = 'channels' | 'playlists';
+type ChannelTab = 'all' | 'working' | 'offline' | 'hidden' | 'failures';
 
 export function PlaylistsView({
   scope,
   playlists,
+  deletedPlaylists = [],
   channels,
   hiddenChannels = [],
+  channelFailureStats = {},
   favorites,
   scanProgress,
   onAddUrl,
@@ -53,12 +73,16 @@ export function PlaylistsView({
   onAddFiles,
   onUpdatePlaylist,
   onDeletePlaylist,
+  onRestoreDeletedPlaylist,
+  onPermanentlyDeletePlaylist,
   onScanPlaylist,
   onCancelScan,
   onRetestChannel,
   onWatchChannel,
   onToggleFavorite,
+  onHideChannel,
   onUnhideChannel,
+  onResetFailureStat,
   onResetDefaults,
   profileLabel,
   embeddedInProfile = false,
@@ -92,6 +116,8 @@ export function PlaylistsView({
     if (!scanProgress.active) stopFocusedRef.current = false;
   }, [scanProgress.active]);
 
+  // Default to All Channels tab first
+  const [activeTopTab, setActiveTopTab] = useState<TopTab>('channels');
   const [addMode, setAddMode] = useState<'url' | 'file' | null>(null);
   const [newName, setNewName] = useState('');
   const [newUrl, setNewUrl] = useState('');
@@ -104,7 +130,8 @@ export function PlaylistsView({
   const [editUrl, setEditUrl] = useState('');
   const [editEpg, setEditEpg] = useState('');
 
-  const [channelTab, setChannelTab] = useState<ChannelTab>('offline');
+  const [channelTab, setChannelTab] = useState<ChannelTab>('all');
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('All');
   const [selectedPlaylistFilter, setSelectedPlaylistFilter] = useState<string>('all');
   const [channelSearch, setChannelSearch] = useState('');
   const [retestingId, setRetestingId] = useState<string | null>(null);
@@ -270,37 +297,81 @@ export function PlaylistsView({
     return Array.from(map.values());
   }, [channels, hiddenChannels]);
 
-  const tabCounts = useMemo(() => {
-    const scoped =
-      selectedPlaylistFilter === 'all'
-        ? channels
-        : channels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    const hiddenScoped =
-      selectedPlaylistFilter === 'all'
-        ? hiddenChannels
-        : hiddenChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    const combinedScoped =
-      selectedPlaylistFilter === 'all'
-        ? allCombinedChannels
-        : allCombinedChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    return {
-      all: combinedScoped.length,
-      working: scoped.filter((c) => c.status === 'working').length,
-      offline: scoped.filter((c) => c.status === 'offline' || c.status === 'untested').length,
-      restricted: scoped.filter((c) => c.status === 'restricted').length,
-      hidden: hiddenScoped.length,
-    };
-  }, [channels, hiddenChannels, allCombinedChannels, selectedPlaylistFilter]);
+  const scopedBase = useMemo(() => {
+    if (selectedPlaylistFilter === 'all') return channels;
+    return channels.filter((c) => c.playlistId === selectedPlaylistFilter);
+  }, [channels, selectedPlaylistFilter]);
+
+  const workingScoped = useMemo(
+    () => scopedBase.filter((c) => c.status === 'working'),
+    [scopedBase]
+  );
+
+  const nonWorkingScoped = useMemo(
+    () => scopedBase.filter((c) => c.status !== 'working'),
+    [scopedBase]
+  );
+
+  const hiddenScoped = useMemo(() => {
+    if (selectedPlaylistFilter === 'all') return hiddenChannels;
+    return hiddenChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
+  }, [hiddenChannels, selectedPlaylistFilter]);
+
+  const combinedScoped = useMemo(() => {
+    if (selectedPlaylistFilter === 'all') return allCombinedChannels;
+    return allCombinedChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
+  }, [allCombinedChannels, selectedPlaylistFilter]);
+
+  // 5th sub-tab: working channels with 2+ live playback failures, sorted by most fails descending
+  const recentFailuresScoped = useMemo(() => {
+    return workingScoped
+      .filter((c) => (channelFailureStats[c.id]?.count ?? 0) >= 2)
+      .sort((a, b) => {
+        const sa = channelFailureStats[a.id];
+        const sb = channelFailureStats[b.id];
+        const countDiff = (sb?.count ?? 0) - (sa?.count ?? 0);
+        if (countDiff !== 0) return countDiff;
+        return (sb?.lastFailedAt ?? 0) - (sa?.lastFailedAt ?? 0);
+      });
+  }, [workingScoped, channelFailureStats]);
+
+  const subTabChannels = useMemo(() => {
+    switch (channelTab) {
+      case 'working':
+        return workingScoped;
+      case 'offline':
+        return nonWorkingScoped;
+      case 'hidden':
+        return hiddenScoped;
+      case 'failures':
+        return recentFailuresScoped;
+      default:
+        return combinedScoped;
+    }
+  }, [channelTab, combinedScoped, hiddenScoped, nonWorkingScoped, recentFailuresScoped, workingScoped]);
+
+  const subTabCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ch of subTabChannels) {
+      const cat = (ch.category || '').trim() || 'Other';
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0].localeCompare(b[0]);
+    });
+  }, [subTabChannels]);
+
+  const effectiveSubCategory =
+    selectedSubCategory === 'All' || subTabCategories.some(([name]) => name === selectedSubCategory)
+      ? selectedSubCategory
+      : 'All';
 
   const trimmedChannelSearch = channelSearch.trim().toLowerCase();
 
   const filteredChannels = useMemo(() => {
     if (trimmedChannelSearch) {
-      const scopedAll =
-        selectedPlaylistFilter === 'all'
-          ? allCombinedChannels
-          : allCombinedChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
-      return scopedAll.filter(
+      return combinedScoped.filter(
         (c) =>
           c.name.toLowerCase().includes(trimmedChannelSearch) ||
           c.category.toLowerCase().includes(trimmedChannelSearch) ||
@@ -308,26 +379,17 @@ export function PlaylistsView({
           (c.statusReason?.toLowerCase().includes(trimmedChannelSearch) ?? false)
       );
     }
-    if (channelTab === 'all') {
-      return selectedPlaylistFilter === 'all'
-        ? allCombinedChannels
-        : allCombinedChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    }
-    if (channelTab === 'hidden') {
-      return selectedPlaylistFilter === 'all'
-        ? hiddenChannels
-        : hiddenChannels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    }
-    const scoped =
-      selectedPlaylistFilter === 'all'
-        ? channels
-        : channels.filter((c) => c.playlistId === selectedPlaylistFilter);
-    return scoped.filter((c) => {
-      if (channelTab === 'working') return c.status === 'working';
-      if (channelTab === 'restricted') return c.status === 'restricted';
-      return c.status === 'offline' || c.status === 'untested';
-    });
-  }, [channelTab, channels, hiddenChannels, allCombinedChannels, selectedPlaylistFilter, trimmedChannelSearch]);
+    if (effectiveSubCategory === 'All') return subTabChannels;
+    return subTabChannels.filter((c) => ((c.category || '').trim() || 'Other') === effectiveSubCategory);
+  }, [combinedScoped, effectiveSubCategory, subTabChannels, trimmedChannelSearch]);
+
+  const enabledTotalCount = useMemo(() => {
+    const enabledIds = new Set(playlists.filter((p) => p.enabled).map((p) => p.id));
+    return channels.filter((c) => enabledIds.has(c.playlistId)).length;
+  }, [channels, playlists]);
+
+  const dynamicScanLabel =
+    enabledTotalCount > 0 ? `Scan ${Math.min(500, enabledTotalCount)}` : 'Scan All';
 
   const handleRetest = async (ch: IptvChannel) => {
     setRetestingId(ch.id);
@@ -335,60 +397,86 @@ export function PlaylistsView({
     setRetestingId(null);
   };
 
+  const nowMs = Date.now();
+
   return (
     <div className={`space-y-3 pl-6 pr-7 pb-7 ${embeddedInProfile ? 'pt-2' : 'pt-[18px]'}`}>
-      {/* Header row matching APK PlaylistsIptvScreen */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1 pr-3">
-          <h1 className="font-display text-[22px] font-bold text-[#f5f5f7]">
-            {incognito ? `${profileLabel || 'Profile 2'} Playlists` : 'Playlists'}
-          </h1>
-          <p className="mt-0.5 text-xs text-[#b4b4be]">
-            {incognito
-              ? `M3U links & files here stay isolated inside ${profileLabel || 'Profile 2'}.`
-              : 'Edit M3U links or import local files. Non-working channels stay here, off Home.'}
-          </p>
+      {/* Header + 2 Top Tabs */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 pr-3">
+            <h1 className="font-display text-[22px] font-bold text-[#f5f5f7]">
+              {incognito ? `${profileLabel || 'Profile 2'} Playlists` : 'Playlists & Channels'}
+            </h1>
+            <p className="mt-0.5 text-xs text-[#b4b4be]">
+              {incognito
+                ? `M3U links & channels here stay isolated inside ${profileLabel || 'Profile 2'}.`
+                : 'Browse channels by status & category, review frequent failures, or manage playlists.'}
+            </p>
+          </div>
+
+          {activeTopTab === 'playlists' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <TvActionButton
+                ref={addLinkBtnRef}
+                label="Add Link"
+                primary
+                accent={accent}
+                onClick={() => {
+                  setAddMode(addMode === 'url' ? null : 'url');
+                  setFormMsg(null);
+                }}
+              />
+              <TvActionButton
+                label="Import Files"
+                onClick={() => {
+                  setAddMode(addMode === 'file' ? null : 'file');
+                  setFormMsg(null);
+                }}
+              />
+              {scanProgress.active ? (
+                <TvActionButton
+                  label="Stop"
+                  onClick={() => {
+                    stopFocusedRef.current = true;
+                    onCancelScan();
+                  }}
+                  onFocus={() => {
+                    stopFocusedRef.current = true;
+                  }}
+                />
+              ) : (
+                <TvActionButton
+                  ref={scanAllBtnRef}
+                  label={dynamicScanLabel}
+                  onClick={() => onScanPlaylist()}
+                />
+              )}
+              {!incognito && onResetDefaults && (
+                <TvActionButton label="Reset Defaults" onClick={onResetDefaults} />
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <TvActionButton
-            ref={addLinkBtnRef}
-            label="Add Link"
-            primary
-            accent={accent}
-            onClick={() => {
-              setAddMode(addMode === 'url' ? null : 'url');
-              setFormMsg(null);
-            }}
+        {/* Two Top Tabs: All Channels (default) & Playlists */}
+        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-[10px] border border-white/8 bg-[#101015] p-1">
+          <TvFilterChip
+            label={`All Channels (${allCombinedChannels.length})`}
+            selected={activeTopTab === 'channels'}
+            accent={incognito ? 'indigo' : 'light'}
+            onClick={() => setActiveTopTab('channels')}
           />
-          <TvActionButton
-            label="Import Files"
-            onClick={() => {
-              setAddMode(addMode === 'file' ? null : 'file');
-              setFormMsg(null);
-            }}
+          <TvFilterChip
+            label={
+              deletedPlaylists.length > 0
+                ? `Playlists (${playlists.length} · ${deletedPlaylists.length} deleted)`
+                : `Playlists (${playlists.length})`
+            }
+            selected={activeTopTab === 'playlists'}
+            accent={incognito ? 'indigo' : 'light'}
+            onClick={() => setActiveTopTab('playlists')}
           />
-          {scanProgress.active ? (
-            <TvActionButton
-              label="Stop"
-              onClick={() => {
-                stopFocusedRef.current = true;
-                onCancelScan();
-              }}
-              onFocus={() => {
-                stopFocusedRef.current = true;
-              }}
-            />
-          ) : (
-            <TvActionButton
-              ref={scanAllBtnRef}
-              label="Scan All"
-              onClick={() => onScanPlaylist()}
-            />
-          )}
-          {!incognito && onResetDefaults && (
-            <TvActionButton label="Reset Defaults" onClick={onResetDefaults} />
-          )}
         </div>
       </div>
 
@@ -408,453 +496,588 @@ export function PlaylistsView({
         />
       )}
 
-      {formMsg && (
-        <div
-          className={`rounded-lg px-4 py-2.5 text-xs font-medium ${
-            formMsg.type === 'error'
-              ? 'border border-red-500/30 bg-red-500/15 text-red-200'
-              : 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
-          }`}
-        >
-          {formMsg.text}
-        </div>
-      )}
-
-      {/* Add URL Form matching APK */}
-      {addMode === 'url' && (
-        <form
-          onSubmit={handleSubmitUrl}
-          className={`space-y-2.5 rounded-xl border border-white/10 ${surfaceBg} p-4`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-[#f5f5f7]">Add M3U Playlist Links</p>
-            {newUrl.trim() && (
-              <span
-                className={`text-[11px] font-medium tabular-nums ${
-                  detectedLinks.length > 0 ? 'text-emerald-300' : 'text-amber-300'
-                }`}
-              >
-                {detectedLinks.length > 0
-                  ? `Detected ${detectedLinks.length} link${detectedLinks.length === 1 ? '' : 's'}`
-                  : 'No valid http/https links detected yet'}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            <TvTextField
-              value={newName}
-              onValueChange={setNewName}
-              placeholder="Playlist name (optional)"
-              accent={accent}
-              className="w-full"
-            />
-            <TvTextField
-              value={newEpgUrl}
-              onValueChange={setNewEpgUrl}
-              placeholder="EPG XML URL (optional)"
-              type="url"
-              accent={accent}
-              className="w-full"
-            />
-          </div>
-          <TvTextField
-            value={newUrl}
-            onValueChange={setNewUrl}
-            placeholder={'Paste 1 or more M3U links (one per line, space, or comma)\nhttps://.../playlist1.m3u\nhttps://.../playlist2.m3u'}
-            multiline
-            rows={3}
-            accent={accent}
-            className="w-full"
-          />
-          <p className="text-[11px] text-[#b4b4be]">
-            Paste multiple links at once — every detected http:// or https:// playlist link will be added and scanned together.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <TvActionButton
-              type="submit"
-              label={
-                submitting
-                  ? 'Adding...'
-                  : detectedLinks.length > 1
-                  ? `Save & Scan (${detectedLinks.length})`
-                  : 'Save & Scan'
-              }
-              primary
-              accent={accent}
-              disabled={submitting || detectedLinks.length === 0}
-            />
-            <TvActionButton
-              label="Cancel"
-              onClick={() => {
-                setAddMode(null);
-                scheduleFocus('add_link');
-              }}
-            />
-          </div>
-        </form>
-      )}
-
-      {/* Import File Form */}
-      {addMode === 'file' && (
-        <div className={`space-y-2.5 rounded-xl border border-white/10 ${surfaceBg} p-4`}>
-          <p className="text-sm font-semibold text-[#f5f5f7]">Import Local M3U Files</p>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            <TvTextField
-              value={newName}
-              onValueChange={setNewName}
-              placeholder="Display name prefix (optional)"
-              accent={accent}
-              className="w-full"
-            />
-            <TvTextField
-              value={newEpgUrl}
-              onValueChange={setNewEpgUrl}
-              placeholder="EPG XML URL (optional)"
-              type="url"
-              accent={accent}
-              className="w-full"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-3 pt-0.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept=".m3u,.m3u8,.txt"
-              onChange={(e) => void handleFilesChange(e.target.files)}
-              className="hidden"
-            />
-            <TvActionButton
-              label={submitting ? 'Importing...' : 'Choose .m3u / .m3u8 Files'}
-              primary
-              accent={accent}
-              disabled={submitting}
-              onClick={() => fileInputRef.current?.click()}
-            />
-            <TvActionButton
-              label="Cancel"
-              onClick={() => {
-                setAddMode(null);
-                scheduleFocus('add_link');
-              }}
-            />
-            <span className="text-[11px] text-[#b4b4be]">
-              Select 1 or more files · Max 5 MB &amp; 3,000 channels per file
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Playlist cards matching APK vertical stack */}
-      {playlists.length === 0 ? (
-        <EmptyNoticeCard
-          title="No playlists added yet"
-          message="Add an M3U link or import a local .m3u / .m3u8 file to start scanning."
-          accent={accent}
-        />
-      ) : (
+      {activeTopTab === 'playlists' ? (
         <div className="space-y-3">
-          {playlists.map((pl) => {
-            const isEditing = editingId === pl.id;
-            return (
-              <div
-                key={pl.id}
-                className={`rounded-xl border border-white/6 ${surfaceBg} p-3.5`}
-              >
-                {isEditing ? (
-                  <div className="space-y-2">
-                    <TvTextField
-                      value={editName}
-                      onValueChange={setEditName}
-                      placeholder="Playlist name"
-                      accent={accent}
-                      className="w-full"
-                    />
-                    {pl.sourceType === 'url' && (
-                      <TvTextField
-                        value={editUrl}
-                        onValueChange={setEditUrl}
-                        placeholder="M3U URL"
-                        type="url"
-                        accent={accent}
-                        className="w-full"
-                      />
-                    )}
-                    <TvTextField
-                      value={editEpg}
-                      onValueChange={setEditEpg}
-                      placeholder="EPG URL (optional)"
-                      type="url"
-                      accent={accent}
-                      className="w-full"
-                    />
-                    <div className="flex items-center gap-2 pt-1">
-                      <TvActionButton
-                        label="Save"
-                        primary
-                        accent={accent}
-                        onClick={() => saveEdit(pl)}
-                      />
-                      <TvActionButton
-                        label="Cancel"
-                        onClick={() => {
-                          setEditingId(null);
-                          scheduleFocus(`edit_${pl.id}`);
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1 pr-3">
-                      <p className="truncate text-[15px] font-semibold text-[#f5f5f7]">
-                        {pl.name} · {pl.sourceType === 'file' ? 'File' : 'URL'}
-                        {!pl.enabled && ' · Disabled'}
-                      </p>
-                      <p className="truncate text-[11px] text-[#b4b4be]">
-                        {pl.sourceType === 'file' ? pl.fileName : pl.url}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-[#c8c8d2] tabular-nums">
-                        {pl.workingCount} working · {pl.offlineCount} offline
-                        {pl.restrictedCount > 0 && ` · ${pl.restrictedCount} LAN`} · {pl.channelCount} total
-                        {(pl.epgUrl || pl.detectedEpgUrls.length > 0) && ' · EPG linked'}
-                      </p>
-                      {pl.lastError && (
-                        <p className="mt-0.5 text-[11px] text-red-300">{pl.lastError}</p>
-                      )}
-                    </div>
+          {formMsg && (
+            <div
+              className={`rounded-lg px-4 py-2.5 text-xs font-medium ${
+                formMsg.type === 'error'
+                  ? 'border border-red-500/30 bg-red-500/15 text-red-200'
+                  : 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {formMsg.text}
+            </div>
+          )}
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <TvActionButton
-                        label={pl.enabled ? 'On' : 'Off'}
-                        compact
-                        primary={pl.enabled}
-                        accent={accent}
-                        onClick={() => onUpdatePlaylist(pl.id, { enabled: !pl.enabled })}
-                      />
-                      {pl.sourceType === 'url' && (
-                        <TvActionButton
-                          label="Scan"
-                          compact
-                          onClick={() => onScanPlaylist(pl.id)}
-                        />
-                      )}
-                      <TvActionButton
-                        ref={(el) => {
-                          editBtnRefs.current[pl.id] = el;
-                        }}
-                        label="Edit"
-                        compact
-                        onClick={() => startEdit(pl)}
-                      />
-                      <TvActionButton
-                        label="Delete"
-                        compact
-                        onClick={() => {
-                          const idx = playlists.findIndex((p) => p.id === pl.id);
-                          const neighbor = playlists[idx + 1] ?? playlists[idx - 1];
-                          onDeletePlaylist(pl.id);
-                          scheduleFocus(neighbor ? `edit_${neighbor.id}` : 'add_link');
-                        }}
-                      />
-                    </div>
-                  </div>
+          {addMode === 'url' && (
+            <form
+              onSubmit={handleSubmitUrl}
+              className={`space-y-2.5 rounded-xl border border-white/10 ${surfaceBg} p-4`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#f5f5f7]">Add M3U Playlist Links</p>
+                {newUrl.trim() && (
+                  <span
+                    className={`text-[11px] font-medium tabular-nums ${
+                      detectedLinks.length > 0 ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {detectedLinks.length > 0
+                      ? `Detected ${detectedLinks.length} link${detectedLinks.length === 1 ? '' : 's'}`
+                      : 'No valid http/https links detected yet'}
+                  </span>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Search bar + Filter chips + Channel list */}
-      <section className="space-y-2.5 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <TvTextField
-            value={channelSearch}
-            onValueChange={setChannelSearch}
-            placeholder="Search all channels (online, offline, LAN, hidden)..."
-            type="search"
-            ariaLabel="Search all channels in playlists"
-            accent={accent}
-            className="min-w-[220px] flex-1"
-          />
-          {channelSearch && (
-            <TvActionButton label="Clear" onClick={() => setChannelSearch('')} />
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                <TvTextField
+                  value={newName}
+                  onValueChange={setNewName}
+                  placeholder="Playlist name (optional)"
+                  accent={accent}
+                  className="w-full"
+                />
+                <TvTextField
+                  value={newEpgUrl}
+                  onValueChange={setNewEpgUrl}
+                  placeholder="EPG XML URL (optional)"
+                  type="url"
+                  accent={accent}
+                  className="w-full"
+                />
+              </div>
+              <TvTextField
+                value={newUrl}
+                onValueChange={setNewUrl}
+                placeholder={'Paste 1 or more M3U links (one per line, space, or comma)\nhttps://.../playlist1.m3u\nhttps://.../playlist2.m3u'}
+                multiline
+                rows={3}
+                accent={accent}
+                className="w-full"
+              />
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <TvActionButton
+                  type="submit"
+                  label={
+                    submitting
+                      ? 'Adding...'
+                      : detectedLinks.length > 1
+                      ? `Save & Scan (${detectedLinks.length})`
+                      : 'Save & Scan'
+                  }
+                  primary
+                  accent={accent}
+                  disabled={submitting || detectedLinks.length === 0}
+                />
+                <TvActionButton
+                  label="Cancel"
+                  onClick={() => {
+                    setAddMode(null);
+                    scheduleFocus('add_link');
+                  }}
+                />
+              </div>
+            </form>
           )}
-          <select
-            value={selectedPlaylistFilter}
-            onChange={(e) => setSelectedPlaylistFilter(e.target.value)}
-            aria-label="Filter by playlist"
-            className="rounded-lg border border-white/15 bg-[#101016] px-3 py-2 text-xs text-white outline-none focus-visible:border-white"
-          >
-            <option value="all">All playlists</option>
-            {playlists.map((pl) => (
-              <option key={pl.id} value={pl.id}>
-                {pl.name}
-              </option>
-            ))}
-          </select>
-        </div>
 
-        {trimmedChannelSearch && (
-          <p className="text-[11px] text-[#b4b4be] tabular-nums">
-            Searching all channels (online, offline, LAN &amp; hidden) · {filteredChannels.length} found
-          </p>
-        )}
+          {addMode === 'file' && (
+            <div className={`space-y-2.5 rounded-xl border border-white/10 ${surfaceBg} p-4`}>
+              <p className="text-sm font-semibold text-[#f5f5f7]">Import Local M3U Files</p>
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                <TvTextField
+                  value={newName}
+                  onValueChange={setNewName}
+                  placeholder="Display name prefix (optional)"
+                  accent={accent}
+                  className="w-full"
+                />
+                <TvTextField
+                  value={newEpgUrl}
+                  onValueChange={setNewEpgUrl}
+                  placeholder="EPG XML URL (optional)"
+                  type="url"
+                  accent={accent}
+                  className="w-full"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".m3u,.m3u8,.txt"
+                  onChange={(e) => void handleFilesChange(e.target.files)}
+                  className="hidden"
+                />
+                <TvActionButton
+                  label={submitting ? 'Importing...' : 'Choose .m3u / .m3u8 Files'}
+                  primary
+                  accent={accent}
+                  disabled={submitting}
+                  onClick={() => fileInputRef.current?.click()}
+                />
+                <TvActionButton
+                  label="Cancel"
+                  onClick={() => {
+                    setAddMode(null);
+                    scheduleFocus('add_link');
+                  }}
+                />
+                <span className="text-[11px] text-[#b4b4be]">
+                  Select 1 or more files · Max 5 MB &amp; 3,000 channels per file
+                </span>
+              </div>
+            </div>
+          )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <TvFilterChip
-            label={`All (${tabCounts.all})`}
-            selected={!trimmedChannelSearch && channelTab === 'all'}
-            accent={chipAccent}
-            onClick={() => {
-              setChannelSearch('');
-              setChannelTab('all');
-            }}
-          />
-          <TvFilterChip
-            label={`Non-working (${tabCounts.offline})`}
-            selected={!trimmedChannelSearch && channelTab === 'offline'}
-            accent={chipAccent}
-            onClick={() => {
-              setChannelSearch('');
-              setChannelTab('offline');
-            }}
-          />
-          <TvFilterChip
-            label={`LAN / BDIX (${tabCounts.restricted})`}
-            selected={!trimmedChannelSearch && channelTab === 'restricted'}
-            accent={chipAccent}
-            onClick={() => {
-              setChannelSearch('');
-              setChannelTab('restricted');
-            }}
-          />
-          <TvFilterChip
-            label={`Working (${tabCounts.working})`}
-            selected={!trimmedChannelSearch && channelTab === 'working'}
-            accent={chipAccent}
-            onClick={() => {
-              setChannelSearch('');
-              setChannelTab('working');
-            }}
-          />
-          <TvFilterChip
-            ref={hiddenTabBtnRef}
-            label={`Hidden (${tabCounts.hidden})`}
-            selected={!trimmedChannelSearch && channelTab === 'hidden'}
-            accent={chipAccent}
-            onClick={() => {
-              setChannelSearch('');
-              setChannelTab('hidden');
-            }}
-          />
-        </div>
-
-        {filteredChannels.length === 0 ? (
-          <p className="py-4 text-xs text-[#b4b4be]">
-            {trimmedChannelSearch
-              ? `No channels matched "${channelSearch}".`
-              : 'No channels in this list yet.'}
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {filteredChannels.slice(0, 120).map((ch, idx) => {
-              const isFav = favorites.has(ch.id);
-              const isHidden = hiddenIdSet.has(ch.id);
-              const statusLabel = isHidden
-                ? 'HIDDEN'
-                : ch.status === 'working'
-                ? 'LIVE'
-                : ch.status === 'restricted'
-                ? 'LAN'
-                : 'OFFLINE';
-              const statusBg = isHidden
-                ? 'bg-amber-600/90'
-                : ch.status === 'working'
-                ? 'bg-emerald-600/90'
-                : ch.status === 'restricted'
-                ? 'bg-sky-600/85'
-                : 'bg-gray-600/85';
-              return (
-                <div
-                  key={ch.id}
-                  className={`flex items-center justify-between gap-3 rounded-lg ${surfaceBg} px-3 py-2.5`}
-                >
-                  <div className="min-w-0 flex-1 pr-2.5">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-[13px] font-medium text-[#f5f5f7]">{ch.name}</p>
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${statusBg}`}
-                      >
-                        {statusLabel}
-                      </span>
-                    </div>
-                    <p className="truncate text-[11px] text-[#b4b4be]">
-                      {ch.playlistName} · {ch.category}
-                      {ch.statusReason && ` · ${ch.statusReason}`}
-                      {ch.latencyMs !== null && ` · ${ch.latencyMs}ms`}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {isHidden && onUnhideChannel ? (
-                      <>
-                        <TvActionButton
-                          ref={(el) => {
-                            restoreBtnRefs.current[ch.id] = el;
-                          }}
-                          label="Restore"
-                          compact
-                          primary
+          {playlists.length === 0 ? (
+            <EmptyNoticeCard
+              title="No active playlists"
+              message="Add an M3U link, import a local .m3u / .m3u8 file, or restore a playlist from Recently Deleted below."
+              accent={accent}
+            />
+          ) : (
+            <div className="space-y-3">
+              {playlists.map((pl) => {
+                const isEditing = editingId === pl.id;
+                const plScanLabel =
+                  pl.channelCount <= 0
+                    ? 'Scan'
+                    : pl.channelCount <= 500
+                    ? `Scan ${pl.channelCount}`
+                    : 'Scan 500';
+                return (
+                  <div
+                    key={pl.id}
+                    className={`rounded-xl border border-white/6 ${surfaceBg} p-3.5`}
+                  >
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <TvTextField
+                          value={editName}
+                          onValueChange={setEditName}
+                          placeholder="Playlist name"
                           accent={accent}
-                          onClick={() => {
-                            const neighbor = filteredChannels[idx + 1] ?? filteredChannels[idx - 1];
-                            onUnhideChannel(ch.id);
-                            scheduleFocus(neighbor ? `restore_${neighbor.id}` : 'hidden_tab');
-                          }}
+                          className="w-full"
                         />
-                        <TvActionButton
-                          label="Play"
-                          compact
-                          onClick={() => onWatchChannel(ch)}
+                        {pl.sourceType === 'url' && (
+                          <TvTextField
+                            value={editUrl}
+                            onValueChange={setEditUrl}
+                            placeholder="M3U URL"
+                            type="url"
+                            accent={accent}
+                            className="w-full"
+                          />
+                        )}
+                        <TvTextField
+                          value={editEpg}
+                          onValueChange={setEditEpg}
+                          placeholder="EPG URL (optional)"
+                          type="url"
+                          accent={accent}
+                          className="w-full"
                         />
-                      </>
+                        <div className="flex items-center gap-2 pt-1">
+                          <TvActionButton
+                            label="Save"
+                            primary
+                            accent={accent}
+                            onClick={() => saveEdit(pl)}
+                          />
+                          <TvActionButton
+                            label="Cancel"
+                            onClick={() => {
+                              setEditingId(null);
+                              scheduleFocus(`edit_${pl.id}`);
+                            }}
+                          />
+                        </div>
+                      </div>
                     ) : (
-                      <>
-                        <TvActionButton
-                          label={isFav ? '★' : '☆'}
-                          compact
-                          onClick={() => onToggleFavorite(ch.id)}
-                          title={isFav ? 'Remove favorite' : 'Star channel'}
-                        />
-                        <TvActionButton
-                          label={retestingId === ch.id ? '...' : 'Retest'}
-                          compact
-                          disabled={retestingId === ch.id}
-                          onClick={() => void handleRetest(ch)}
-                        />
-                        <TvActionButton
-                          label="Play"
-                          compact
-                          primary={ch.status === 'working'}
-                          accent={accent}
-                          onClick={() => onWatchChannel(ch)}
-                        />
-                      </>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 pr-3">
+                          <p className="truncate text-[15px] font-semibold text-[#f5f5f7]">
+                            {pl.name} · {pl.sourceType === 'file' ? 'File' : 'URL'}
+                            {!pl.enabled && ' · Disabled'}
+                          </p>
+                          <p className="truncate text-[11px] text-[#b4b4be]">
+                            {pl.sourceType === 'file' ? pl.fileName : pl.url}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#c8c8d2] tabular-nums">
+                            {pl.workingCount} working · {pl.offlineCount} offline
+                            {pl.restrictedCount > 0 && ` · ${pl.restrictedCount} LAN`} · {pl.channelCount} total
+                            {(pl.epgUrl || pl.detectedEpgUrls.length > 0) && ' · EPG linked'}
+                          </p>
+                          {pl.lastError && (
+                            <p className="mt-0.5 text-[11px] text-red-300">{pl.lastError}</p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <TvActionButton
+                            label={pl.enabled ? 'On' : 'Off'}
+                            compact
+                            primary={pl.enabled}
+                            accent={accent}
+                            onClick={() => onUpdatePlaylist(pl.id, { enabled: !pl.enabled })}
+                          />
+                          {pl.sourceType === 'url' && (
+                            <TvActionButton
+                              label={plScanLabel}
+                              compact
+                              onClick={() => onScanPlaylist(pl.id)}
+                            />
+                          )}
+                          <TvActionButton
+                            ref={(el) => {
+                              editBtnRefs.current[pl.id] = el;
+                            }}
+                            label="Edit"
+                            compact
+                            onClick={() => startEdit(pl)}
+                          />
+                          <TvActionButton
+                            label="Delete"
+                            compact
+                            onClick={() => {
+                              const idx = playlists.findIndex((p) => p.id === pl.id);
+                              const neighbor = playlists[idx + 1] ?? playlists[idx - 1];
+                              onDeletePlaylist(pl.id);
+                              scheduleFocus(neighbor ? `edit_${neighbor.id}` : 'add_link');
+                            }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-              );
-            })}
-            {filteredChannels.length > 120 && (
-              <p className="py-2 text-center text-xs text-[#b4b4be]">
-                Showing first 120 of {filteredChannels.length} channels. Refine your search to see more.
-              </p>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Recently Deleted (7 days undo bin) */}
+          {deletedPlaylists.length > 0 && (
+            <section className="space-y-2.5 pt-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#f5f5f7]">
+                  Recently Deleted ({deletedPlaylists.length})
+                </h2>
+                <p className="text-[11.5px] text-[#b4b4be]">
+                  Kept inactive for {DELETED_PLAYLIST_RETENTION_DAYS} days before automatic removal. Restore or delete permanently.
+                </p>
+              </div>
+              <div className="space-y-2">
+                {deletedPlaylists.map((entry) => {
+                  const pl = entry.playlist;
+                  const remainingMs = Math.max(0, entry.deletedAt + DELETED_PLAYLIST_RETENTION_MS - nowMs);
+                  const daysLeft = Math.max(0, Math.ceil(remainingMs / 86_400_000));
+                  return (
+                    <div
+                      key={pl.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-[#1a1416] p-3.5"
+                    >
+                      <div className="min-w-0 flex-1 pr-3">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-semibold text-[#f5f5f7]">{pl.name}</p>
+                          <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                            {daysLeft <= 0 ? 'Expires today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left`}
+                          </span>
+                        </div>
+                        <p className="truncate text-[11px] text-[#b4b4be]">
+                          {entry.channels.length} channel{entry.channels.length === 1 ? '' : 's'} ·{' '}
+                          {pl.sourceType === 'file' ? pl.fileName : pl.url}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {onRestoreDeletedPlaylist && (
+                          <TvActionButton
+                            label="Restore"
+                            compact
+                            primary
+                            onClick={() => onRestoreDeletedPlaylist(pl.id)}
+                          />
+                        )}
+                        {onPermanentlyDeletePlaylist && (
+                          <TvActionButton
+                            label="Delete Permanently"
+                            compact
+                            onClick={() => onPermanentlyDeletePlaylist(pl.id)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        /* TAB 1: ALL CHANNELS (5 status sub-tabs + per-tab category strip) */
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <TvTextField
+              value={channelSearch}
+              onValueChange={setChannelSearch}
+              placeholder="Search all channels (working, offline, hidden, failures)..."
+              type="search"
+              ariaLabel="Search all channels in playlists"
+              accent={accent}
+              className="min-w-[220px] flex-1"
+            />
+            {channelSearch && (
+              <TvActionButton label="Clear" onClick={() => setChannelSearch('')} />
             )}
+            <select
+              value={selectedPlaylistFilter}
+              onChange={(e) => setSelectedPlaylistFilter(e.target.value)}
+              aria-label="Filter by playlist"
+              className="rounded-lg border border-white/15 bg-[#101016] px-3 py-2 text-xs text-white outline-none focus-visible:border-white"
+            >
+              <option value="all">All playlists</option>
+              {playlists.map((pl) => (
+                <option key={pl.id} value={pl.id}>
+                  {pl.name}
+                </option>
+              ))}
+            </select>
           </div>
-        )}
-      </section>
+
+          {trimmedChannelSearch && (
+            <p className="text-[11px] text-[#b4b4be] tabular-nums">
+              Searching all channels · {filteredChannels.length} found
+            </p>
+          )}
+
+          {/* 5 Status Sub-Tabs */}
+          <div className="tv-row-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
+            <TvFilterChip
+              label={`All (${combinedScoped.length})`}
+              selected={!trimmedChannelSearch && channelTab === 'all'}
+              accent={chipAccent}
+              onClick={() => {
+                setChannelSearch('');
+                setChannelTab('all');
+                setSelectedSubCategory('All');
+              }}
+            />
+            <TvFilterChip
+              label={`Working (${workingScoped.length})`}
+              selected={!trimmedChannelSearch && channelTab === 'working'}
+              accent={chipAccent}
+              onClick={() => {
+                setChannelSearch('');
+                setChannelTab('working');
+                setSelectedSubCategory('All');
+              }}
+            />
+            <TvFilterChip
+              label={`Not Working (${nonWorkingScoped.length})`}
+              selected={!trimmedChannelSearch && channelTab === 'offline'}
+              accent={chipAccent}
+              onClick={() => {
+                setChannelSearch('');
+                setChannelTab('offline');
+                setSelectedSubCategory('All');
+              }}
+            />
+            <TvFilterChip
+              ref={hiddenTabBtnRef}
+              label={`Hidden (${hiddenScoped.length})`}
+              selected={!trimmedChannelSearch && channelTab === 'hidden'}
+              accent={chipAccent}
+              onClick={() => {
+                setChannelSearch('');
+                setChannelTab('hidden');
+                setSelectedSubCategory('All');
+              }}
+            />
+            <TvFilterChip
+              label={`Recent Failures (${recentFailuresScoped.length})`}
+              selected={!trimmedChannelSearch && channelTab === 'failures'}
+              accent={chipAccent}
+              onClick={() => {
+                setChannelSearch('');
+                setChannelTab('failures');
+                setSelectedSubCategory('All');
+              }}
+            />
+          </div>
+
+          {/* Per-Sub-Tab Category Strip */}
+          {!trimmedChannelSearch && subTabCategories.length > 0 && (
+            <div className="tv-row-scroll flex items-center gap-1.5 overflow-x-auto pb-1">
+              <TvFilterChip
+                label={`All Categories (${subTabChannels.length})`}
+                selected={effectiveSubCategory === 'All'}
+                accent={incognito ? 'indigo' : 'light'}
+                onClick={() => setSelectedSubCategory('All')}
+              />
+              {subTabCategories.map(([catName, count]) => (
+                <TvFilterChip
+                  key={`${channelTab}_${catName}`}
+                  label={`${catName} (${count})`}
+                  selected={effectiveSubCategory === catName}
+                  accent={incognito ? 'indigo' : 'light'}
+                  onClick={() => setSelectedSubCategory(catName)}
+                />
+              ))}
+            </div>
+          )}
+
+          {filteredChannels.length === 0 ? (
+            <p className="py-4 text-xs text-[#b4b4be]">
+              {trimmedChannelSearch
+                ? `No channels matched "${channelSearch}".`
+                : channelTab === 'failures'
+                ? 'No working channels have 2+ live playback failures yet.'
+                : channelTab === 'hidden'
+                ? 'No hidden channels right now. Channels you hide appear here newest-first for easy undo.'
+                : 'No channels in this list yet.'}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {filteredChannels.slice(0, 150).map((ch, idx) => {
+                const isFav = favorites.has(ch.id);
+                const isHidden = hiddenIdSet.has(ch.id);
+                const failStat = channelFailureStats[ch.id];
+                const statusLabel = isHidden
+                  ? 'HIDDEN'
+                  : ch.status === 'working'
+                  ? 'LIVE'
+                  : ch.status === 'restricted'
+                  ? 'LAN'
+                  : 'OFFLINE';
+                const statusBg = isHidden
+                  ? 'bg-amber-600/90'
+                  : ch.status === 'working'
+                  ? 'bg-emerald-600/90'
+                  : ch.status === 'restricted'
+                  ? 'bg-sky-600/85'
+                  : 'bg-gray-600/85';
+                return (
+                  <div
+                    key={ch.id}
+                    className={`flex items-center justify-between gap-3 rounded-lg ${surfaceBg} px-3 py-2.5`}
+                  >
+                    <div className="min-w-0 flex-1 pr-2.5">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-[13px] font-medium text-[#f5f5f7]">{ch.name}</p>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${statusBg}`}
+                        >
+                          {statusLabel}
+                        </span>
+                        {failStat && failStat.count >= 2 && !isHidden && (
+                          <span className="shrink-0 rounded bg-amber-700/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-100">
+                            {failStat.count}× failed
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-[11px] text-[#b4b4be]">
+                        {ch.playlistName} · {ch.category}
+                        {ch.statusReason && ` · ${ch.statusReason}`}
+                        {ch.latencyMs !== null && ` · ${ch.latencyMs}ms`}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isHidden && onUnhideChannel ? (
+                        <>
+                          <TvActionButton
+                            ref={(el) => {
+                              restoreBtnRefs.current[ch.id] = el;
+                            }}
+                            label="Restore"
+                            compact
+                            primary
+                            accent={accent}
+                            onClick={() => {
+                              const neighbor = filteredChannels[idx + 1] ?? filteredChannels[idx - 1];
+                              onUnhideChannel(ch.id);
+                              scheduleFocus(neighbor ? `restore_${neighbor.id}` : 'hidden_tab');
+                            }}
+                          />
+                          <TvActionButton
+                            label="Play"
+                            compact
+                            onClick={() => onWatchChannel(ch)}
+                          />
+                        </>
+                      ) : channelTab === 'failures' ? (
+                        <>
+                          <TvActionButton
+                            label="Play"
+                            compact
+                            primary
+                            accent={accent}
+                            onClick={() => onWatchChannel(ch)}
+                          />
+                          <TvActionButton
+                            label={retestingId === ch.id ? '...' : 'Retest'}
+                            compact
+                            disabled={retestingId === ch.id}
+                            onClick={() => void handleRetest(ch)}
+                          />
+                          {onHideChannel && (
+                            <TvActionButton
+                              label="Hide"
+                              compact
+                              onClick={() => onHideChannel(ch.id)}
+                            />
+                          )}
+                          {onResetFailureStat && (
+                            <TvActionButton
+                              label="Reset"
+                              compact
+                              onClick={() => onResetFailureStat(ch.id)}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <TvActionButton
+                            label={isFav ? '★' : '☆'}
+                            compact
+                            onClick={() => onToggleFavorite(ch.id)}
+                            title={isFav ? 'Remove favorite' : 'Star channel'}
+                          />
+                          <TvActionButton
+                            label={retestingId === ch.id ? '...' : 'Retest'}
+                            compact
+                            disabled={retestingId === ch.id}
+                            onClick={() => void handleRetest(ch)}
+                          />
+                          {onHideChannel && (
+                            <TvActionButton
+                              label="Hide"
+                              compact
+                              onClick={() => onHideChannel(ch.id)}
+                            />
+                          )}
+                          <TvActionButton
+                            label="Play"
+                            compact
+                            primary={ch.status === 'working'}
+                            accent={accent}
+                            onClick={() => onWatchChannel(ch)}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredChannels.length > 150 && (
+                <p className="py-2 text-center text-xs text-[#b4b4be]">
+                  Showing first 150 of {filteredChannels.length} channels. Refine your search or pick a category.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

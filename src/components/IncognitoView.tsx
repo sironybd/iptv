@@ -9,7 +9,16 @@ import {
   TvFilterChip,
   TvTextField,
 } from './TvControls';
-import type { AutoDeleteDays, EpgMap, IptvChannel, IptvPlaylist, ScanProgress, ThumbnailSize } from '../types/iptv';
+import type {
+  AutoDeleteDays,
+  ChannelFailureStat,
+  DeletedPlaylistEntry,
+  EpgMap,
+  IptvChannel,
+  IptvPlaylist,
+  ScanProgress,
+  ThumbnailSize,
+} from '../types/iptv';
 
 interface IncognitoViewProps {
   profileName: string;
@@ -40,12 +49,18 @@ interface IncognitoViewProps {
   onAddFiles?: (items: Array<{ name: string; fileName: string; rawText: string; epgUrl?: string }>) => Promise<{ ok: boolean; error?: string; count?: number; filesAdded?: number; failedFiles?: string[] }>;
   onUpdatePlaylist: (id: string, patch: { name?: string; url?: string; epgUrl?: string; enabled?: boolean }) => void;
   onDeletePlaylist: (id: string) => void;
+  deletedPlaylists?: DeletedPlaylistEntry[];
+  channelFailureStats?: Record<string, ChannelFailureStat>;
+  onRestoreDeletedPlaylist?: (id: string) => void;
+  onPermanentlyDeletePlaylist?: (id: string) => void;
   onScanPlaylist: (id?: string) => void;
   onCancelScan: () => void;
   onRetestChannel: (channel: IptvChannel) => Promise<void>;
   onWatchChannel: (channel: IptvChannel) => void;
   onToggleFavorite: (channelId: string) => void;
+  onHideChannel?: (channelId: string) => void;
   onUnhideChannel?: (channelId: string) => void;
+  onResetFailureStat?: (channelId: string) => void;
 }
 
 type ProfileTab = 'home' | 'favorites' | 'playlists' | 'settings';
@@ -88,12 +103,18 @@ export function IncognitoView({
   onAddFiles,
   onUpdatePlaylist,
   onDeletePlaylist,
+  deletedPlaylists = [],
+  channelFailureStats = {},
+  onRestoreDeletedPlaylist,
+  onPermanentlyDeletePlaylist,
   onScanPlaylist,
   onCancelScan,
   onRetestChannel,
   onWatchChannel,
   onToggleFavorite,
+  onHideChannel,
   onUnhideChannel,
+  onResetFailureStat,
 }: IncognitoViewProps) {
   const [tab, setTab] = useState<ProfileTab>('home');
   const [query, setQuery] = useState('');
@@ -401,8 +422,10 @@ export function IncognitoView({
           profileLabel={profileName}
           embeddedInProfile
           playlists={playlists}
+          deletedPlaylists={deletedPlaylists}
           channels={channels}
           hiddenChannels={hiddenChannels}
+          channelFailureStats={channelFailureStats}
           favorites={favorites}
           scanProgress={scanProgress}
           onAddUrl={onAddUrl}
@@ -410,12 +433,16 @@ export function IncognitoView({
           onAddFiles={onAddFiles}
           onUpdatePlaylist={onUpdatePlaylist}
           onDeletePlaylist={onDeletePlaylist}
+          onRestoreDeletedPlaylist={onRestoreDeletedPlaylist}
+          onPermanentlyDeletePlaylist={onPermanentlyDeletePlaylist}
           onScanPlaylist={onScanPlaylist}
           onCancelScan={onCancelScan}
           onRetestChannel={onRetestChannel}
           onWatchChannel={onWatchChannel}
           onToggleFavorite={onToggleFavorite}
+          onHideChannel={onHideChannel}
           onUnhideChannel={onUnhideChannel}
+          onResetFailureStat={onResetFailureStat}
         />
       )}
 

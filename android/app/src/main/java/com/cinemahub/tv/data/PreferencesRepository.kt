@@ -50,6 +50,8 @@ data class StartupData(
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
     val autoAudioLeveling: Boolean = true,
+    val recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+    val frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -68,7 +70,9 @@ data class StartupData(
     val watchCounts: Map<String, Int>,
     val channelSyncOffsets: Map<String, Int>,
     val hiddenIds: Set<String>,
+    val hiddenOrder: List<String> = emptyList(),
     val hiddenSnapshots: Map<String, IptvChannel>,
+    val channelFailureStats: Map<String, ChannelFailureStat> = emptyMap(),
     val selectedLanguages: Set<String>,
     val cachedStdChannels: List<IptvChannel>,
     val fileStdChannels: List<IptvChannel>,
@@ -80,7 +84,9 @@ data class StartupData(
     val incFavoriteIds: Set<String>,
     val incFavoriteSnapshots: Map<String, IptvChannel>,
     val incHiddenIds: Set<String>,
+    val incHiddenOrder: List<String> = emptyList(),
     val incHiddenSnapshots: Map<String, IptvChannel>,
+    val incChannelFailureStats: Map<String, ChannelFailureStat> = emptyMap(),
     val incWatchCounts: Map<String, Int>,
     val incChannelSyncOffsets: Map<String, Int>,
     val incPinHash: String?,
@@ -113,6 +119,8 @@ data class FastBootData(
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
     val autoAudioLeveling: Boolean = true,
+    val recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+    val frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -131,7 +139,9 @@ data class FastBootData(
     val watchCounts: Map<String, Int>,
     val channelSyncOffsets: Map<String, Int>,
     val hiddenIds: Set<String>,
+    val hiddenOrder: List<String> = emptyList(),
     val hiddenSnapshots: Map<String, IptvChannel>,
+    val channelFailureStats: Map<String, ChannelFailureStat> = emptyMap(),
     val selectedLanguages: Set<String>,
     val homePreviewChannels: List<IptvChannel>,
     val profile2Enabled: Boolean,
@@ -142,7 +152,9 @@ data class FastBootData(
     val incFavoriteIds: Set<String>,
     val incFavoriteSnapshots: Map<String, IptvChannel>,
     val incHiddenIds: Set<String>,
+    val incHiddenOrder: List<String> = emptyList(),
     val incHiddenSnapshots: Map<String, IptvChannel>,
+    val incChannelFailureStats: Map<String, ChannelFailureStat> = emptyMap(),
     val incWatchCounts: Map<String, Int>,
     val incChannelSyncOffsets: Map<String, Int>,
     val incPinHash: String?,
@@ -176,6 +188,8 @@ data class FullBackupSettings(
     val autoBufferBoost: Boolean? = null,
     val serverTimeoutSeconds: Int? = null,
     val autoAudioLeveling: Boolean? = null,
+    val recentWatchLimit: Int? = null,
+    val frequentWatchLimit: Int? = null,
     val showHomeFavorites: Boolean?,
     val showHomeFrequent: Boolean?,
     val showHomeRecent: Boolean?,
@@ -277,6 +291,12 @@ class PreferencesRepository(private val context: Context) {
         val autoBufferBoost = booleanPreferencesKey("auto_buffer_boost")
         val serverTimeoutSeconds = intPreferencesKey("server_timeout_seconds")
         val autoAudioLeveling = booleanPreferencesKey("auto_audio_leveling")
+        val recentWatchLimit = intPreferencesKey("recent_watch_limit")
+        val frequentWatchLimit = intPreferencesKey("frequent_watch_limit")
+        val hiddenOrder = stringPreferencesKey("std_hidden_order_json")
+        val incHiddenOrder = stringPreferencesKey("inc_hidden_order_json")
+        val channelFailureStats = stringPreferencesKey("std_channel_failure_stats_json")
+        val incChannelFailureStats = stringPreferencesKey("inc_channel_failure_stats_json")
     }
 
     private fun safePrefsFlow(): Flow<Preferences> =
@@ -406,6 +426,8 @@ class PreferencesRepository(private val context: Context) {
             val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
             val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
             val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
+            val recentLimitVal = (prefs[Keys.recentWatchLimit] ?: CatalogData.MAX_RECENT_DISPLAY).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            val frequentLimitVal = (prefs[Keys.frequentWatchLimit] ?: CatalogData.MAX_FREQUENT_DEFAULT).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -424,6 +446,8 @@ class PreferencesRepository(private val context: Context) {
             val stdCountsVal = prefs[Keys.watchCounts]?.let { decodeWatchCounts(it) } ?: emptyMap()
             val stdSyncVal = prefs[Keys.channelSyncOffsets]?.let { decodeSyncOffsets(it) } ?: emptyMap()
             val stdHiddenVal = prefs[Keys.hiddenIds]?.let { decodeStringList(it).toSet() } ?: emptySet()
+            val stdHiddenOrderVal = prefs[Keys.hiddenOrder]?.let { decodeStringList(it) }?.ifEmpty { stdHiddenVal.toList() } ?: stdHiddenVal.toList()
+            val stdFailureStatsVal = prefs[Keys.channelFailureStats]?.let { decodeFailureStats(it) } ?: emptyMap()
 
             val langsConfigured = prefs[Keys.languagesConfigured] ?: false
             val langsV2 = prefs[Keys.languagesSentinelV2] ?: false
@@ -445,6 +469,8 @@ class PreferencesRepository(private val context: Context) {
 
             val incFavsVal = prefs[Keys.incFavorites]?.let { decodeStringList(it).toSet() } ?: emptySet()
             val incHiddenVal = prefs[Keys.incHiddenIds]?.let { decodeStringList(it).toSet() } ?: emptySet()
+            val incHiddenOrderVal = prefs[Keys.incHiddenOrder]?.let { decodeStringList(it) }?.ifEmpty { incHiddenVal.toList() } ?: incHiddenVal.toList()
+            val incFailureStatsVal = prefs[Keys.incChannelFailureStats]?.let { decodeFailureStats(it) } ?: emptyMap()
             val incCountsVal = prefs[Keys.incWatchCounts]?.let { decodeWatchCounts(it) } ?: emptyMap()
             val incSyncVal = prefs[Keys.incChannelSyncOffsets]?.let { decodeSyncOffsets(it) } ?: emptyMap()
             val incPinVal = prefs[Keys.incPinHash]?.ifBlank { null }
@@ -471,6 +497,8 @@ class PreferencesRepository(private val context: Context) {
                 autoBufferBoost = autoBoostVal,
                 serverTimeoutSeconds = srvTimeoutVal,
                 autoAudioLeveling = autoLevelingVal,
+                recentWatchLimit = recentLimitVal,
+                frequentWatchLimit = frequentLimitVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -489,7 +517,9 @@ class PreferencesRepository(private val context: Context) {
                 watchCounts = stdCountsVal,
                 channelSyncOffsets = stdSyncVal,
                 hiddenIds = stdHiddenVal,
+                hiddenOrder = stdHiddenOrderVal,
                 hiddenSnapshots = hidSnapStdDef.await(),
+                channelFailureStats = stdFailureStatsVal,
                 selectedLanguages = langsVal,
                 homePreviewChannels = previewDef.await(),
                 profile2Enabled = p2EnabledVal,
@@ -500,7 +530,9 @@ class PreferencesRepository(private val context: Context) {
                 incFavoriteIds = incFavsVal,
                 incFavoriteSnapshots = favSnapIncDef.await(),
                 incHiddenIds = incHiddenVal,
+                incHiddenOrder = incHiddenOrderVal,
                 incHiddenSnapshots = hidSnapIncDef.await(),
+                incChannelFailureStats = incFailureStatsVal,
                 incWatchCounts = incCountsVal,
                 incChannelSyncOffsets = incSyncVal,
                 incPinHash = incPinVal,
@@ -548,6 +580,8 @@ class PreferencesRepository(private val context: Context) {
             val autoBoostVal = prefs[Keys.autoBufferBoost] ?: true
             val srvTimeoutVal = (prefs[Keys.serverTimeoutSeconds] ?: 4).coerceIn(1, 10)
             val autoLevelingVal = prefs[Keys.autoAudioLeveling] ?: true
+            val recentLimitVal = (prefs[Keys.recentWatchLimit] ?: CatalogData.MAX_RECENT_DISPLAY).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            val frequentLimitVal = (prefs[Keys.frequentWatchLimit] ?: CatalogData.MAX_FREQUENT_DEFAULT).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
             val rawErrSkip = prefs[Keys.errorSkipSeconds] ?: 3
             val errSkipVal = if (rawErrSkip in setOf(0, 1, 2, 3, 5, 8, 10)) rawErrSkip else 3
 
@@ -566,6 +600,8 @@ class PreferencesRepository(private val context: Context) {
             val stdCountsVal = prefs[Keys.watchCounts]?.let { decodeWatchCounts(it) } ?: emptyMap()
             val stdSyncVal = prefs[Keys.channelSyncOffsets]?.let { decodeSyncOffsets(it) } ?: emptyMap()
             val stdHiddenVal = prefs[Keys.hiddenIds]?.let { decodeStringList(it).toSet() } ?: emptySet()
+            val stdHiddenOrderVal = prefs[Keys.hiddenOrder]?.let { decodeStringList(it) }?.ifEmpty { stdHiddenVal.toList() } ?: stdHiddenVal.toList()
+            val stdFailureStatsVal = prefs[Keys.channelFailureStats]?.let { decodeFailureStats(it) } ?: emptyMap()
 
             val langsConfigured = prefs[Keys.languagesConfigured] ?: false
             val langsV2 = prefs[Keys.languagesSentinelV2] ?: false
@@ -590,6 +626,8 @@ class PreferencesRepository(private val context: Context) {
 
             val incFavsVal = prefs[Keys.incFavorites]?.let { decodeStringList(it).toSet() } ?: emptySet()
             val incHiddenVal = prefs[Keys.incHiddenIds]?.let { decodeStringList(it).toSet() } ?: emptySet()
+            val incHiddenOrderVal = prefs[Keys.incHiddenOrder]?.let { decodeStringList(it) }?.ifEmpty { incHiddenVal.toList() } ?: incHiddenVal.toList()
+            val incFailureStatsVal = prefs[Keys.incChannelFailureStats]?.let { decodeFailureStats(it) } ?: emptyMap()
             val incCountsVal = prefs[Keys.incWatchCounts]?.let { decodeWatchCounts(it) } ?: emptyMap()
             val incSyncVal = prefs[Keys.incChannelSyncOffsets]?.let { decodeSyncOffsets(it) } ?: emptyMap()
             val incPinVal = prefs[Keys.incPinHash]?.ifBlank { null }
@@ -616,6 +654,8 @@ class PreferencesRepository(private val context: Context) {
                 autoBufferBoost = autoBoostVal,
                 serverTimeoutSeconds = srvTimeoutVal,
                 autoAudioLeveling = autoLevelingVal,
+                recentWatchLimit = recentLimitVal,
+                frequentWatchLimit = frequentLimitVal,
                 showHomeFavorites = prefs[Keys.showHomeFavorites] ?: true,
                 showHomeFrequent = prefs[Keys.showHomeFrequent] ?: true,
                 showHomeRecent = prefs[Keys.showHomeRecent] ?: true,
@@ -634,7 +674,9 @@ class PreferencesRepository(private val context: Context) {
                 watchCounts = stdCountsVal,
                 channelSyncOffsets = stdSyncVal,
                 hiddenIds = stdHiddenVal,
+                hiddenOrder = stdHiddenOrderVal,
                 hiddenSnapshots = hidSnapStdDef.await(),
+                channelFailureStats = stdFailureStatsVal,
                 selectedLanguages = langsVal,
                 cachedStdChannels = cachedStdDef.await(),
                 fileStdChannels = stdFileChs,
@@ -646,7 +688,9 @@ class PreferencesRepository(private val context: Context) {
                 incFavoriteIds = incFavsVal,
                 incFavoriteSnapshots = favSnapIncDef.await(),
                 incHiddenIds = incHiddenVal,
+                incHiddenOrder = incHiddenOrderVal,
                 incHiddenSnapshots = hidSnapIncDef.await(),
+                incChannelFailureStats = incFailureStatsVal,
                 incWatchCounts = incCountsVal,
                 incChannelSyncOffsets = incSyncVal,
                 incPinHash = incPinVal,
@@ -738,6 +782,8 @@ class PreferencesRepository(private val context: Context) {
         autoBufferBoost: Boolean = true,
         serverTimeoutSeconds: Int = 4,
         autoAudioLeveling: Boolean = true,
+        recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+        frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
         showHomeFavorites: Boolean,
         showHomeFrequent: Boolean,
         showHomeRecent: Boolean,
@@ -814,6 +860,8 @@ class PreferencesRepository(private val context: Context) {
             put("autoBufferBoost", autoBufferBoost)
             put("serverTimeoutSeconds", serverTimeoutSeconds.coerceIn(1, 10))
             put("autoAudioLeveling", autoAudioLeveling)
+            put("recentWatchLimit", recentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX))
+            put("frequentWatchLimit", frequentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX))
             put("showHomeFavorites", showHomeFavorites)
             put("showHomeFrequent", showHomeFrequent)
             put("showHomeRecent", showHomeRecent)
@@ -939,6 +987,8 @@ class PreferencesRepository(private val context: Context) {
                 autoBufferBoost = if (sObj.has("autoBufferBoost") && !sObj.isNull("autoBufferBoost")) sObj.optBoolean("autoBufferBoost", true) else null,
                 serverTimeoutSeconds = if (sObj.has("serverTimeoutSeconds") && !sObj.isNull("serverTimeoutSeconds")) sObj.optInt("serverTimeoutSeconds", 4).coerceIn(1, 10) else null,
                 autoAudioLeveling = if (sObj.has("autoAudioLeveling") && !sObj.isNull("autoAudioLeveling")) sObj.optBoolean("autoAudioLeveling", true) else null,
+                recentWatchLimit = if (sObj.has("recentWatchLimit") && !sObj.isNull("recentWatchLimit")) sObj.optInt("recentWatchLimit", CatalogData.MAX_RECENT_DISPLAY).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX) else null,
+                frequentWatchLimit = if (sObj.has("frequentWatchLimit") && !sObj.isNull("frequentWatchLimit")) sObj.optInt("frequentWatchLimit", CatalogData.MAX_FREQUENT_DEFAULT).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX) else null,
                 showHomeFavorites = if (sObj.has("showHomeFavorites")) sObj.optBoolean("showHomeFavorites", true) else null,
                 showHomeFrequent = if (sObj.has("showHomeFrequent")) sObj.optBoolean("showHomeFrequent", true) else null,
                 showHomeRecent = if (sObj.has("showHomeRecent")) sObj.optBoolean("showHomeRecent", true) else null,
@@ -1155,6 +1205,18 @@ class PreferencesRepository(private val context: Context) {
         context.iptvDataStore.edit { it[Keys.autoAudioLeveling] = enabled }
     }
 
+    suspend fun saveRecentWatchLimit(limit: Int) {
+        context.iptvDataStore.edit {
+            it[Keys.recentWatchLimit] = limit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+        }
+    }
+
+    suspend fun saveFrequentWatchLimit(limit: Int) {
+        context.iptvDataStore.edit {
+            it[Keys.frequentWatchLimit] = limit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+        }
+    }
+
     suspend fun loadShowHomeFavorites(): Boolean =
         safePrefsFlow().map { it[Keys.showHomeFavorites] ?: true }.first()
 
@@ -1276,7 +1338,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveRecent(scope: PlaylistScope, recent: List<String>) {
         val key = if (scope == PlaylistScope.INCOGNITO) Keys.incRecent else Keys.recent
-        context.iptvDataStore.edit { it[key] = encodeStringList(recent.take(40)) }
+        context.iptvDataStore.edit { it[key] = encodeStringList(recent.take(CatalogData.MAX_RECENT_HISTORY)) }
     }
 
     suspend fun loadMultiViewSlots(scope: PlaylistScope): List<String> {
@@ -1345,6 +1407,84 @@ class PreferencesRepository(private val context: Context) {
         val key = if (scope == PlaylistScope.INCOGNITO) Keys.incHiddenIds else Keys.hiddenIds
         context.iptvDataStore.edit { it[key] = encodeStringList(ids.toList()) }
     }
+
+    suspend fun saveHiddenOrder(scope: PlaylistScope, orderedIds: List<String>) {
+        val key = if (scope == PlaylistScope.INCOGNITO) Keys.incHiddenOrder else Keys.hiddenOrder
+        val cleaned = orderedIds.filter { it.isNotBlank() }.distinct()
+        context.iptvDataStore.edit { it[key] = encodeStringList(cleaned) }
+    }
+
+    suspend fun saveChannelFailureStats(scope: PlaylistScope, stats: Map<String, ChannelFailureStat>) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val key = if (scope == PlaylistScope.INCOGNITO) Keys.incChannelFailureStats else Keys.channelFailureStats
+                val obj = JSONObject()
+                stats.forEach { (id, st) ->
+                    if (id.isNotBlank() && st.count > 0) {
+                        val sObj = JSONObject()
+                        sObj.put("c", st.count)
+                        sObj.put("t", st.lastFailedAt)
+                        obj.put(id, sObj)
+                    }
+                }
+                context.iptvDataStore.edit { it[key] = obj.toString() }
+            }
+        }
+    }
+
+    private fun decodeFailureStats(raw: String): Map<String, ChannelFailureStat> = runCatching {
+        val obj = JSONObject(raw)
+        val out = HashMap<String, ChannelFailureStat>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val sObj = obj.optJSONObject(k) ?: continue
+            val c = sObj.optInt("c", 0)
+            val t = sObj.optLong("t", 0L)
+            if (k.isNotBlank() && c > 0) out[k] = ChannelFailureStat(count = c, lastFailedAt = t)
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    suspend fun saveDeletedPlaylists(scope: PlaylistScope, entries: List<DeletedPlaylistEntry>) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(context.filesDir, "iptv_${scope.name.lowercase()}_deleted_playlists_v1.json")
+                val arr = JSONArray()
+                for (entry in entries) {
+                    val obj = JSONObject()
+                    obj.put("deletedAt", entry.deletedAt)
+                    obj.put("playlist", encodePlaylistsJsonArray(listOf(entry.playlist)).getJSONObject(0))
+                    obj.put("channels", encodeChannelsJsonArray(entry.channels.take(3000), includeStatus = true))
+                    arr.put(obj)
+                }
+                file.writeText(arr.toString())
+            }
+        }
+    }
+
+    suspend fun loadDeletedPlaylists(scope: PlaylistScope): List<DeletedPlaylistEntry> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(context.filesDir, "iptv_${scope.name.lowercase()}_deleted_playlists_v1.json")
+                val text = readFileSafely(file) ?: return@runCatching emptyList()
+                val arr = JSONArray(text)
+                val cutoff = System.currentTimeMillis() - CatalogData.DELETED_PLAYLIST_RETENTION_MS
+                val out = ArrayList<DeletedPlaylistEntry>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val deletedAt = obj.optLong("deletedAt", 0L)
+                    if (deletedAt <= 0L || deletedAt < cutoff) continue
+                    val plObj = obj.optJSONObject("playlist") ?: continue
+                    val parsedPls = decodePlaylistsJsonArray(JSONArray().put(plObj), scope)
+                    val pl = parsedPls.firstOrNull() ?: continue
+                    val chArr = obj.optJSONArray("channels")
+                    val chs = if (chArr != null) decodeChannelsJsonArray(chArr, scope) else emptyList()
+                    out.add(DeletedPlaylistEntry(playlist = pl, channels = chs, deletedAt = deletedAt))
+                }
+                out.sortedByDescending { it.deletedAt }
+            }.getOrDefault(emptyList())
+        }
 
     suspend fun loadSelectedLanguages(): Set<String> {
         val prefs = safePrefsFlow().first()

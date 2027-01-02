@@ -25,11 +25,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +92,10 @@ fun HomeIptvScreen(
     showCategoryRows: Boolean = true,
     customBrandRowsEnabled: Boolean = true,
     disabledBrandGroups: Set<String> = emptySet(),
+    recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+    frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
+    pendingFocusChannelId: String? = null,
+    onConsumePendingFocus: () -> Unit = {},
     activeFilterType: String? = null,
     activeFilterKey: String? = null,
     activeFilterLabel: String? = null,
@@ -133,8 +141,12 @@ fun HomeIptvScreen(
 
     val searchFocusRequester = remember { FocusRequester() }
     val voiceFallbackFocus = remember { FocusRequester() }
+    val homeListState = rememberLazyListState()
     val cardRequesters = remember { HashMap<String, FocusRequester>() }
+    val shelfRowStates = remember { HashMap<String, LazyListState>() }
+    val shelfLimits = remember { mutableStateMapOf<String, Int>() }
     fun requesterFor(key: String): FocusRequester = cardRequesters.getOrPut(key) { FocusRequester() }
+    fun rowStateFor(key: String): LazyListState = shelfRowStates.getOrPut(key) { LazyListState() }
 
     var searchVisibleLimit by remember(selectedCategory, maxLatencyMs, thumbnailSize, searchQuery) {
         mutableIntStateOf(searchPageSize)
@@ -156,8 +168,8 @@ fun HomeIptvScreen(
         onLockSidebarFocus(menuTarget != null)
     }
 
-    LaunchedEffect(entryFocusTick) {
-        if (entryFocusTick > 0) {
+    LaunchedEffect(entryFocusTick, pendingFocusChannelId) {
+        if (entryFocusTick > 0 && pendingFocusChannelId.isNullOrBlank()) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { voiceFallbackFocus.requestFocus() }
         }
@@ -243,8 +255,13 @@ fun HomeIptvScreen(
         }
     }
 
-    val cappedRecent = remember(recentChannels) {
-        recentChannels.take(CatalogData.MAX_RECENT_DISPLAY)
+    val safeRecentLimit = recentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+    val safeFrequentLimit = frequentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+    val cappedRecent = remember(recentChannels, safeRecentLimit) {
+        recentChannels.take(safeRecentLimit)
+    }
+    val cappedFrequent = remember(frequentChannels, safeFrequentLimit) {
+        frequentChannels.take(safeFrequentLimit)
     }
 
     val visibleBrandGroups = remember(brandGroups, customBrandRowsEnabled, disabledBrandGroups) {
@@ -254,7 +271,7 @@ fun HomeIptvScreen(
 
     val orderedShelves = remember(
         activeCategory, showFavoritesRow, favoriteChannels,
-        showFrequentRow, frequentChannels, showRecentRow, cappedRecent,
+        showFrequentRow, cappedFrequent, showRecentRow, cappedRecent,
         visibleBrandGroups, showCategoryRows, visibleCategoryNames, channelsByCategory
     ) {
         val out = ArrayList<Pair<String, List<String>>>()
@@ -262,8 +279,8 @@ fun HomeIptvScreen(
             if (showFavoritesRow && favoriteChannels.isNotEmpty()) {
                 out.add("fav" to favoriteChannels.map { it.id })
             }
-            if (showFrequentRow && frequentChannels.isNotEmpty()) {
-                out.add("freq" to frequentChannels.map { it.id })
+            if (showFrequentRow && cappedFrequent.isNotEmpty()) {
+                out.add("freq" to cappedFrequent.map { it.id })
             }
             if (showRecentRow && cappedRecent.isNotEmpty()) {
                 out.add("recent" to cappedRecent.map { it.id })
@@ -281,6 +298,99 @@ fun HomeIptvScreen(
             }
         }
         out
+    }
+
+    LaunchedEffect(pendingFocusChannelId, orderedShelves, activeFilterType, trimmedQuery) {
+        val targetId = pendingFocusChannelId ?: return@LaunchedEffect
+        if (targetId.isBlank()) {
+            onConsumePendingFocus()
+            return@LaunchedEffect
+        }
+        // Only perform shelf scroll/focus when in standard Home browse view
+        if (trimmedQuery.isNotEmpty()) {
+            val idx = searchFiltered.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                onLockSidebarFocus(true)
+                if (idx >= searchVisibleLimit) searchVisibleLimit = idx + searchPageSize
+                androidx.compose.runtime.withFrameNanos { }
+                kotlinx.coroutines.delay(40)
+                runCatching { cardRequesters["search_$targetId"]?.requestFocus() }
+                onLockSidebarFocus(menuTarget != null)
+            }
+            onConsumePendingFocus()
+            return@LaunchedEffect
+        }
+        if (activeFilterType != null && activeFilterKey != null) {
+            val targetKey = activeFilterKey.trim().lowercase()
+            val list = when (activeFilterType) {
+                "brand" -> workingChannels.filter {
+                    CatalogData.extractBrandKey(it.name)?.equals(targetKey, ignoreCase = true) == true
+                }
+                "cat" -> workingChannels.filter {
+                    it.category.trim().lowercase().ifBlank { "other" } == targetKey.ifBlank { "other" }
+                }
+                else -> emptyList()
+            }
+            val idx = list.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                onLockSidebarFocus(true)
+                val rowIdx = (idx / colCount) + 2 // header + pinned_filter_header
+                runCatching { homeListState.scrollToItem(rowIdx) }
+                androidx.compose.runtime.withFrameNanos { }
+                kotlinx.coroutines.delay(50)
+                runCatching { cardRequesters["pinned_$targetId"]?.requestFocus() }
+                onLockSidebarFocus(menuTarget != null)
+            }
+            onConsumePendingFocus()
+            return@LaunchedEffect
+        }
+        // Prefer the channel's own category shelf ("cat_<cat>"), falling back to any matching shelf
+        val preferredShelfIdx = orderedShelves.indexOfFirst { (sKey, ids) ->
+            sKey.startsWith("cat_") && ids.contains(targetId)
+        }
+        val shelfIdx = if (preferredShelfIdx >= 0) {
+            preferredShelfIdx
+        } else {
+            orderedShelves.indexOfFirst { (_, ids) -> ids.contains(targetId) }
+        }
+        if (shelfIdx < 0) {
+            onConsumePendingFocus()
+            return@LaunchedEffect
+        }
+        val (shelfKey, shelfIds) = orderedShelves[shelfIdx]
+        val cardIdx = shelfIds.indexOf(targetId).coerceAtLeast(0)
+        onLockSidebarFocus(true)
+        // Expand row batch limit so the target card is actually composed inside LazyRow
+        val neededLimit = cardIdx + HOME_ROW_STEP
+        val currentLimit = shelfLimits[shelfKey] ?: HOME_ROW_INITIAL
+        if (neededLimit > currentLimit) {
+            shelfLimits[shelfKey] = neededLimit
+        }
+        // Outer LazyColumn index: 0 is "header", then orderedShelves sequentially
+        val outerItemIdx = shelfIdx + 1
+        runCatching { homeListState.scrollToItem(outerItemIdx) }
+        androidx.compose.runtime.withFrameNanos { }
+        kotlinx.coroutines.delay(40)
+        val rowState = rowStateFor(shelfKey)
+        runCatching { rowState.scrollToItem((cardIdx - 1).coerceAtLeast(0)) }
+        var focused = false
+        for (attempt in 0 until 6) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (attempt > 0) kotlinx.coroutines.delay(35)
+            val req = cardRequesters["${shelfKey}_$targetId"]
+            if (req != null && runCatching { req.requestFocus() }.isSuccess) {
+                focused = true
+                break
+            }
+        }
+        if (!focused) {
+            runCatching { rowState.scrollToItem(cardIdx) }
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { cardRequesters["${shelfKey}_$targetId"]?.requestFocus() }
+        }
+        kotlinx.coroutines.delay(120)
+        onLockSidebarFocus(menuTarget != null)
+        onConsumePendingFocus()
     }
 
     fun scheduleRestore(shelfKey: String, removedOrTargetId: String?, shelfIds: List<String>, removing: Boolean) {
@@ -343,7 +453,7 @@ fun HomeIptvScreen(
 
     val anyPersonalRowVisible = activeCategory == "All" && (
         (showFavoritesRow && favoriteChannels.isNotEmpty()) ||
-            (showFrequentRow && frequentChannels.isNotEmpty()) ||
+            (showFrequentRow && cappedFrequent.isNotEmpty()) ||
             (showRecentRow && cappedRecent.isNotEmpty()) ||
             visibleBrandGroups.isNotEmpty()
         )
@@ -352,6 +462,7 @@ fun HomeIptvScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = homeListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -603,6 +714,9 @@ fun HomeIptvScreen(
                             size = thumbnailSize,
                             cardWidth = cardWidth,
                             spacing = spacing,
+                            rowState = rowStateFor("fav"),
+                            externalLimit = shelfLimits["fav"],
+                            onLimitChange = { shelfLimits["fav"] = it },
                             actionLabel = if (favoriteChannels.size > HOME_ROW_INITIAL) "View All (${favoriteChannels.size})" else null,
                             onAction = if (favoriteChannels.size > HOME_ROW_INITIAL) onOpenFavorites else null,
                             onWatchChannel = onWatchChannel,
@@ -616,14 +730,14 @@ fun HomeIptvScreen(
                     }
                 }
 
-                // 2. Frequently Watched horizontal shelf (ON/OFF in Settings)
-                if (activeCategory == "All" && showFrequentRow && frequentChannels.isNotEmpty()) {
+                // 2. Frequently Watched horizontal shelf (ON/OFF in Settings, configurable limit)
+                if (activeCategory == "All" && showFrequentRow && cappedFrequent.isNotEmpty()) {
                     item(key = "shelf_frequent") {
                         HorizontalChannelShelf(
                             shelfKey = "freq",
                             title = "Frequently Watched",
-                            subtitle = "Hold OK for options",
-                            channels = frequentChannels,
+                            subtitle = "Limit $safeFrequentLimit · Hold OK",
+                            channels = cappedFrequent,
                             favoriteIds = favoriteIds,
                             epgMap = epgMap,
                             nowTick = nowTick,
@@ -631,6 +745,10 @@ fun HomeIptvScreen(
                             size = thumbnailSize,
                             cardWidth = cardWidth,
                             spacing = spacing,
+                            initialLimit = safeFrequentLimit,
+                            rowState = rowStateFor("freq"),
+                            externalLimit = shelfLimits["freq"],
+                            onLimitChange = { shelfLimits["freq"] = it },
                             subtitleExtraFor = { ch ->
                                 val count = watchCounts[ch.id] ?: 0
                                 if (count > 0) "${count}× watched" else null
@@ -640,19 +758,19 @@ fun HomeIptvScreen(
                             requesterFor = ::requesterFor,
                             onLongPress = { ch ->
                                 skipNextRestore = false
-                                menuTarget = Triple(ch, "frequent", "freq" to frequentChannels.map { it.id })
+                                menuTarget = Triple(ch, "frequent", "freq" to cappedFrequent.map { it.id })
                             }
                         )
                     }
                 }
 
-                // 3. Recently Watched horizontal shelf (ON/OFF in Settings, max 10)
+                // 3. Recently Watched horizontal shelf (ON/OFF in Settings, configurable limit)
                 if (activeCategory == "All" && showRecentRow && cappedRecent.isNotEmpty()) {
                     item(key = "shelf_recent") {
                         HorizontalChannelShelf(
                             shelfKey = "recent",
                             title = "Recently Watched",
-                            subtitle = "Hold OK for options",
+                            subtitle = "Limit $safeRecentLimit · Hold OK",
                             channels = cappedRecent,
                             favoriteIds = favoriteIds,
                             epgMap = epgMap,
@@ -661,7 +779,10 @@ fun HomeIptvScreen(
                             size = thumbnailSize,
                             cardWidth = cardWidth,
                             spacing = spacing,
-                            initialLimit = CatalogData.MAX_RECENT_DISPLAY,
+                            initialLimit = safeRecentLimit,
+                            rowState = rowStateFor("recent"),
+                            externalLimit = shelfLimits["recent"],
+                            onLimitChange = { shelfLimits["recent"] = it },
                             onWatchChannel = onWatchChannel,
                             onToggleFavorite = onToggleFavorite,
                             requesterFor = ::requesterFor,
@@ -676,8 +797,9 @@ fun HomeIptvScreen(
                 // 3.5. Custom brand-name horizontal shelves (> 5 channels sharing the same leading name)
                 if (activeCategory == "All" && visibleBrandGroups.isNotEmpty()) {
                     items(visibleBrandGroups, key = { bg -> "shelf_brand_${bg.key}" }) { group ->
+                        val sKey = "brand_${group.key}"
                         HorizontalChannelShelf(
-                            shelfKey = "brand_${group.key}",
+                            shelfKey = sKey,
                             title = group.name,
                             subtitle = "Brand group",
                             channels = group.channels,
@@ -688,12 +810,15 @@ fun HomeIptvScreen(
                             size = thumbnailSize,
                             cardWidth = cardWidth,
                             spacing = spacing,
+                            rowState = rowStateFor(sKey),
+                            externalLimit = shelfLimits[sKey],
+                            onLimitChange = { shelfLimits[sKey] = it },
                             onWatchChannel = onWatchChannel,
                             onToggleFavorite = onToggleFavorite,
                             requesterFor = ::requesterFor,
                             onLongPress = { ch ->
                                 skipNextRestore = false
-                                menuTarget = Triple(ch, "working", "brand_${group.key}" to group.channels.map { it.id })
+                                menuTarget = Triple(ch, "working", sKey to group.channels.map { it.id })
                             }
                         )
                     }
@@ -704,8 +829,9 @@ fun HomeIptvScreen(
                     if (visibleCategoryNames.isNotEmpty()) {
                         items(visibleCategoryNames, key = { cat -> "shelf_cat_$cat" }) { cat ->
                             val catChannels = channelsByCategory[cat].orEmpty()
+                            val sKey = "cat_$cat"
                             HorizontalChannelShelf(
-                                shelfKey = "cat_$cat",
+                                shelfKey = sKey,
                                 title = cat,
                                 channels = catChannels,
                                 favoriteIds = favoriteIds,
@@ -715,12 +841,15 @@ fun HomeIptvScreen(
                                 size = thumbnailSize,
                                 cardWidth = cardWidth,
                                 spacing = spacing,
+                                rowState = rowStateFor(sKey),
+                                externalLimit = shelfLimits[sKey],
+                                onLimitChange = { shelfLimits[sKey] = it },
                                 onWatchChannel = onWatchChannel,
                                 onToggleFavorite = onToggleFavorite,
                                 requesterFor = ::requesterFor,
                                 onLongPress = { ch ->
                                     skipNextRestore = false
-                                    menuTarget = Triple(ch, "working", "cat_$cat" to catChannels.map { it.id })
+                                    menuTarget = Triple(ch, "working", sKey to catChannels.map { it.id })
                                 }
                             )
                         }
@@ -853,6 +982,9 @@ private fun HorizontalChannelShelf(
     spacing: Dp,
     initialLimit: Int = HOME_ROW_INITIAL,
     stepSize: Int = HOME_ROW_STEP,
+    rowState: LazyListState = rememberLazyListState(),
+    externalLimit: Int? = null,
+    onLimitChange: ((Int) -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     subtitleExtraFor: ((IptvChannel) -> String?)? = null,
@@ -861,8 +993,14 @@ private fun HorizontalChannelShelf(
     requesterFor: ((String) -> FocusRequester)? = null,
     onLongPress: (IptvChannel) -> Unit
 ) {
-    val rowState = rememberLazyListState()
-    var limit by remember(shelfKey) { mutableIntStateOf(initialLimit) }
+    var localLimit by remember(shelfKey) { mutableIntStateOf(initialLimit) }
+    var focusedIndex by remember(shelfKey) { mutableIntStateOf(-1) }
+    val limit = maxOf(externalLimit ?: localLimit, initialLimit)
+    fun setLimit(next: Int) {
+        val clamped = next.coerceAtLeast(initialLimit).coerceAtMost(channels.size.coerceAtLeast(1))
+        localLimit = clamped
+        onLimitChange?.invoke(clamped)
+    }
 
     val effectiveLimit = limit.coerceAtMost(channels.size)
     val hasMore = effectiveLimit < channels.size
@@ -883,7 +1021,33 @@ private fun HorizontalChannelShelf(
 
     LaunchedEffect(shouldLoadMore, effectiveLimit, channels.size) {
         if (shouldLoadMore && limit < channels.size) {
-            limit = (limit + stepSize).coerceAtMost(channels.size)
+            setLimit(limit + stepSize)
+        }
+    }
+
+    // Keep the focused card comfortably inside the visible viewport on every category row
+    LaunchedEffect(focusedIndex, visibleChannels.size) {
+        if (focusedIndex < 0) return@LaunchedEffect
+        if (hasMore && focusedIndex >= effectiveLimit - 3) {
+            setLimit(limit + stepSize)
+        }
+        val layoutInfo = rowState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
+        val vpStart = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
+        val vpEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+        if (itemInfo == null) {
+            runCatching { rowState.animateScrollToItem((focusedIndex - 1).coerceAtLeast(0)) }
+        } else {
+            val itemLeft = itemInfo.offset
+            val itemRight = itemInfo.offset + itemInfo.size
+            val margin = 24
+            if (itemLeft < vpStart + margin) {
+                val delta = (itemLeft - (vpStart + margin)).toFloat()
+                runCatching { rowState.animateScrollBy(delta) }
+            } else if (itemRight > vpEnd - margin) {
+                val delta = (itemRight - (vpEnd - margin)).toFloat()
+                runCatching { rowState.animateScrollBy(delta) }
+            }
         }
     }
 
@@ -932,7 +1096,7 @@ private fun HorizontalChannelShelf(
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(spacing)
         ) {
-            items(visibleChannels, key = { "${shelfKey}_${it.id}" }) { ch ->
+            itemsIndexed(visibleChannels, key = { _, ch -> "${shelfKey}_${ch.id}" }) { idx, ch ->
                 val epg = remember(ch.id, epgMap, nowTick) { CatalogData.findEpgSnapshot(ch, epgMap, nowTick) }
                 YouTubeChannelCard(
                     channel = ch,
@@ -946,6 +1110,9 @@ private fun HorizontalChannelShelf(
                     onLongPress = { onLongPress(ch) },
                     modifier = Modifier
                         .width(cardWidth)
+                        .onFocusChanged { fs ->
+                            if (fs.hasFocus) focusedIndex = idx
+                        }
                         .let { mod ->
                             val fr = requesterFor?.invoke("${shelfKey}_${ch.id}")
                             if (fr != null) mod.focusRequester(fr) else mod
@@ -960,7 +1127,7 @@ private fun HorizontalChannelShelf(
                         cornerRadius = if (size == "small") 10.dp else if (size == "large") 14.dp else 12.dp,
                         nextBatch = nextBatch,
                         remaining = remaining,
-                        onClick = { limit = (limit + stepSize).coerceAtMost(channels.size) }
+                        onClick = { setLimit(limit + stepSize) }
                     )
                 }
             }

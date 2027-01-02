@@ -10,8 +10,10 @@ import com.cinemahub.tv.data.BackupFileEntry
 import com.cinemahub.tv.data.BackupFolderOption
 import com.cinemahub.tv.data.BackupStorage
 import com.cinemahub.tv.data.CatalogData
+import com.cinemahub.tv.data.ChannelFailureStat
 import com.cinemahub.tv.data.ChannelStatus
 import com.cinemahub.tv.data.CrashReport
+import com.cinemahub.tv.data.DeletedPlaylistEntry
 import com.cinemahub.tv.data.EpgProgram
 import com.cinemahub.tv.data.IptvChannel
 import com.cinemahub.tv.data.IptvPlaylist
@@ -31,7 +33,10 @@ internal class ScopeCatalogState(initialPlaylists: List<IptvPlaylist>) {
     var watchCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var channelSyncOffsets by mutableStateOf<Map<String, Int>>(emptyMap())
     var hiddenIds by mutableStateOf<Set<String>>(emptySet())
+    var hiddenOrder by mutableStateOf<List<String>>(emptyList())
     var hiddenSnapshots by mutableStateOf<Map<String, IptvChannel>>(emptyMap())
+    var channelFailureStats by mutableStateOf<Map<String, ChannelFailureStat>>(emptyMap())
+    var deletedPlaylists by mutableStateOf<List<DeletedPlaylistEntry>>(emptyList())
     var epgMap by mutableStateOf<Map<String, List<EpgProgram>>>(emptyMap())
     var scanProgress by mutableStateOf(ScanProgress())
     var scanJob: Job? = null
@@ -65,6 +70,8 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
     var autoBufferBoost by mutableStateOf(true)
     var serverTimeoutSeconds by mutableIntStateOf(4)
     var autoAudioLeveling by mutableStateOf(true)
+    var recentWatchLimit by mutableIntStateOf(CatalogData.MAX_RECENT_DISPLAY)
+    var frequentWatchLimit by mutableIntStateOf(CatalogData.MAX_FREQUENT_DEFAULT)
     var showHomeFavorites by mutableStateOf(true)
     var showHomeFrequent by mutableStateOf(true)
     var showHomeRecent by mutableStateOf(true)
@@ -110,6 +117,8 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
     var profile2LastUsedAt by mutableLongStateOf(0L)
 
     var activeWatch by mutableStateOf<Pair<IptvChannel, PlaylistScope>?>(null)
+    var pendingHomeFocusChannelId by mutableStateOf<String?>(null)
+    var lastWatchedChannelId by mutableStateOf<String?>(null)
 
     fun scopeState(targetScope: PlaylistScope): ScopeCatalogState =
         if (targetScope == PlaylistScope.INCOGNITO) inc else std
@@ -155,6 +164,8 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         autoBufferBoost = autoBufferBoost,
         serverTimeoutSeconds = serverTimeoutSeconds,
         autoAudioLeveling = autoAudioLeveling,
+        recentWatchLimit = recentWatchLimit,
+        frequentWatchLimit = frequentWatchLimit,
         showHomeFavorites = showHomeFavorites,
         showHomeFrequent = showHomeFrequent,
         showHomeRecent = showHomeRecent,
@@ -216,6 +227,8 @@ internal class CinemaHubUiState(initialCrashReport: CrashReport?) {
         autoBufferBoost = n.autoBufferBoost
         serverTimeoutSeconds = n.serverTimeoutSeconds
         autoAudioLeveling = n.autoAudioLeveling
+        recentWatchLimit = n.recentWatchLimit
+        frequentWatchLimit = n.frequentWatchLimit
         showHomeFavorites = n.showHomeFavorites
         showHomeFrequent = n.showHomeFrequent
         showHomeRecent = n.showHomeRecent
@@ -302,27 +315,49 @@ internal fun buildHiddenChannelList(
     channels: List<IptvChannel>,
     hiddenIds: Set<String>,
     hiddenSnapshots: Map<String, IptvChannel>,
-    hiddenStreamUrls: Set<String>
+    hiddenStreamUrls: Set<String>,
+    hiddenOrder: List<String> = emptyList()
 ): List<IptvChannel> {
-    val out = ArrayList<IptvChannel>()
-    val seenIds = HashSet<String>()
-    val seenUrls = HashSet<String>()
+    val byId = HashMap<String, IptvChannel>(channels.size + hiddenSnapshots.size)
+    val byNormUrl = HashMap<String, IptvChannel>()
+    for ((id, snap) in hiddenSnapshots) {
+        byId[id] = snap
+        val norm = CatalogData.normalizeStreamUrl(snap.streamUrl)
+        if (norm.isNotEmpty() && !byNormUrl.containsKey(norm)) byNormUrl[norm] = snap
+    }
     for (ch in channels) {
         val norm = CatalogData.normalizeStreamUrl(ch.streamUrl)
         if (hiddenIds.contains(ch.id) || hiddenStreamUrls.contains(norm)) {
-            seenIds.add(ch.id)
-            if (norm.isNotEmpty()) seenUrls.add(norm)
-            out.add(ch)
+            byId[ch.id] = ch
+            if (norm.isNotEmpty()) byNormUrl[norm] = ch
         }
     }
+    val out = ArrayList<IptvChannel>()
+    val seenIds = HashSet<String>()
+    val seenUrls = HashSet<String>()
+    fun tryAdd(ch: IptvChannel) {
+        val norm = CatalogData.normalizeStreamUrl(ch.streamUrl)
+        if (!seenIds.add(ch.id)) return
+        if (norm.isNotEmpty() && !seenUrls.add(norm)) return
+        out.add(ch)
+    }
+    // 1. Most-recently-hidden first based on explicit hiddenOrder
+    for (id in hiddenOrder) {
+        if (!hiddenIds.contains(id) && !hiddenSnapshots.containsKey(id)) continue
+        val ch = byId[id] ?: continue
+        tryAdd(ch)
+    }
+    // 2. Any remaining hidden IDs not present in hiddenOrder
     for (id in hiddenIds) {
-        if (seenIds.contains(id)) continue
-        val snap = hiddenSnapshots[id] ?: continue
-        val norm = CatalogData.normalizeStreamUrl(snap.streamUrl)
-        if (norm.isNotEmpty() && seenUrls.contains(norm)) continue
-        seenIds.add(id)
-        if (norm.isNotEmpty()) seenUrls.add(norm)
-        out.add(snap)
+        val ch = byId[id] ?: continue
+        tryAdd(ch)
+    }
+    // 3. Any channel matching a hidden stream URL not already listed
+    for (ch in channels) {
+        val norm = CatalogData.normalizeStreamUrl(ch.streamUrl)
+        if (hiddenStreamUrls.contains(norm)) {
+            tryAdd(ch)
+        }
     }
     return out
 }

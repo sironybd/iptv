@@ -173,6 +173,7 @@ interface WatchViewProps {
   onSelectChannel: (channel: IptvChannel) => void;
   onToggleFavorite: (channelId: string) => void;
   onHideChannel?: (channelId: string) => void;
+  onRecordChannelFailure?: (channelId: string) => void;
 }
 
 export function WatchView({
@@ -211,6 +212,7 @@ export function WatchView({
   onSelectChannel,
   onToggleFavorite,
   onHideChannel,
+  onRecordChannelFailure,
 }: WatchViewProps) {
   const slotVideo0Ref = useRef<HTMLVideoElement | null>(null);
   const slotVideo1Ref = useRef<HTMLVideoElement | null>(null);
@@ -277,6 +279,21 @@ export function WatchView({
   const [reloadNonce, setReloadNonce] = useState(0);
   // 0=fullscreen (clean), 1=menu only, 2=recent strip, 3=category strip, 4=all channels strip
   const [downStep, setDownStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [lastVisibleStep, setLastVisibleStep] = useState<1 | 2 | 3 | 4>(1);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'backward'>('forward');
+  const [overlayMounted, setOverlayMounted] = useState(false);
+  const prevVisibleStepRef = useRef<0 | 1 | 2 | 3 | 4>(0);
+  const lastStripSnapRef = useRef<{
+    mode: PlayerStepMode | 'menu';
+    channels: IptvChannel[];
+    activeStripIdx: number;
+    cursorStripIdx: number;
+    windowStart: number;
+    windowed: IptvChannel[];
+    leftPx: number;
+    rightPx: number;
+    category: string;
+  } | null>(null);
   const [browseStripIdx, setBrowseStripIdx] = useState<number>(0);
   const [stripCategory, setStripCategory] = useState<string>(channel.category || 'General');
   const [zapToastVisible, setZapToastVisible] = useState(false);
@@ -980,6 +997,38 @@ export function WatchView({
   );
   const stripLeftSpacerPx = windowStart * STRIP_ITEM_STRIDE;
   const stripRightSpacerPx = Math.max(0, activeStripChannels.length - windowEnd) * STRIP_ITEM_STRIDE;
+
+  useEffect(() => {
+    const prev = prevVisibleStepRef.current;
+    if (downStep > 0) {
+      if (prev > 0 && downStep !== prev) {
+        setStepDirection(downStep > prev ? 'forward' : 'backward');
+      } else if (prev === 0) {
+        setStepDirection('forward');
+      }
+      setLastVisibleStep(downStep as 1 | 2 | 3 | 4);
+      setOverlayMounted(true);
+      prevVisibleStepRef.current = downStep;
+      return;
+    }
+    prevVisibleStepRef.current = 0;
+    const closeTimer = window.setTimeout(() => setOverlayMounted(false), 290);
+    return () => window.clearTimeout(closeTimer);
+  }, [downStep]);
+
+  if (downStep >= 2 && activeMode !== 'none') {
+    lastStripSnapRef.current = {
+      mode: activeMode,
+      channels: activeStripChannels,
+      activeStripIdx,
+      cursorStripIdx,
+      windowStart,
+      windowed: windowedStripChannels,
+      leftPx: stripLeftSpacerPx,
+      rightPx: stripRightSpacerPx,
+      category: stripCategory,
+    };
+  }
 
   const activeAllIdx = useMemo(() => {
     const idx = orderedByCategory.findIndex((c) => c.id === channel.id);
@@ -1868,6 +1917,7 @@ export function WatchView({
       if (activeSlotRef.current !== slot || loadedChannelIdsRef.current[slot] !== channel.id) return;
       clearActiveTimeout();
       failedSweepIdsRef.current.add(channel.id);
+      onRecordChannelFailure?.(channel.id);
       const maxSweep = Math.min(12, Math.max(0, orderedByCategory.length - 1));
       const ctx = resolveErrorContext();
       let chosenNext: { channel: IptvChannel; nextCategory: string; fromTape: boolean } | undefined;
@@ -2384,6 +2434,7 @@ export function WatchView({
                             nextSrv
                           );
                         } else {
+                          onRecordChannelFailure?.(channel.id);
                           const ctx = resolveErrorContext();
                           const nextInfo = getNextInMode(channel, lastDirRef.current, ctx.mode, ctx.category);
                           if (nextInfo && nextInfo.channel.id !== channel.id) {
@@ -2722,17 +2773,33 @@ export function WatchView({
                 -2000,
                 Math.min(2000, Math.round(syncOffsets[activeDisplayChannel.id] ?? 0))
               );
+              const displayStep: 1 | 2 | 3 | 4 = downStep > 0 ? (downStep as 1 | 2 | 3 | 4) : lastVisibleStep;
+              const stripSnap = downStep >= 2 ? null : lastStripSnapRef.current;
+              const displayMode = downStep > 0 ? activeMode : (displayStep === 1 ? 'menu' : (stripSnap?.mode ?? modeForStep(displayStep)));
+              const displayStripChannels = downStep >= 2 ? activeStripChannels : (stripSnap?.channels ?? activeStripChannels);
+              const displayActiveStripIdx = downStep >= 2 ? activeStripIdx : (stripSnap?.activeStripIdx ?? activeStripIdx);
+              const displayCursorStripIdx = downStep >= 2 ? cursorStripIdx : (stripSnap?.cursorStripIdx ?? cursorStripIdx);
+              const displayWindowStart = downStep >= 2 ? windowStart : (stripSnap?.windowStart ?? windowStart);
+              const displayWindowedStrip = downStep >= 2 ? windowedStripChannels : (stripSnap?.windowed ?? windowedStripChannels);
+              const displayLeftSpacerPx = downStep >= 2 ? stripLeftSpacerPx : (stripSnap?.leftPx ?? stripLeftSpacerPx);
+              const displayRightSpacerPx = downStep >= 2 ? stripRightSpacerPx : (stripSnap?.rightPx ?? stripRightSpacerPx);
+              const displayStripCategory = downStep >= 2 ? stripCategory : (stripSnap?.category ?? stripCategory);
+              const stepEnterClass =
+                stepDirection === 'forward' ? 'player-step-enter-forward' : 'player-step-enter-backward';
               return (
             <div
-              className={`absolute inset-x-0 bottom-0 z-20 flex max-h-[65%] flex-col justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent px-4 pb-3 pt-10 backdrop-blur-[2px] transition-opacity duration-150 ease-out ${
-                downStep > 0 ? 'opacity-100' : 'pointer-events-none opacity-0'
+              aria-hidden={downStep === 0}
+              className={`absolute inset-x-0 bottom-0 z-20 flex max-h-[65%] flex-col justify-end bg-gradient-to-t from-black/82 via-black/58 to-transparent px-4 pb-3 pt-10 backdrop-blur-[2px] transition-[opacity,transform] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[transform,opacity] ${
+                downStep > 0 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'
               }`}
             >
+              {overlayMounted && (
+              <>
               {/* Step 1: Compact Icon-Only Menu Bar + Resolution & Server Pickers */}
-              {downStep === 1 && (
-                <>
+              {displayStep === 1 && (
+                <div key={`step-1`} className={stepEnterClass}>
                   {syncPanelOpen && (
-                    <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
+                    <div className="player-subpanel-enter mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-white">
@@ -2821,7 +2888,7 @@ export function WatchView({
                   )}
 
                   {resPanelOpen && (
-                    <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
+                    <div className="player-subpanel-enter mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
                       <div className="flex items-center justify-between gap-2">
                         <p className="truncate text-xs font-bold text-white">
                           Video Resolution · Auto starts 720p then steps up to 1080p
@@ -2870,7 +2937,7 @@ export function WatchView({
                   )}
 
                   {serverPanelOpen && multiViewMode === 1 && getChannelServers(channel).length > 1 && (
-                    <div className="mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
+                    <div className="player-subpanel-enter mb-3 rounded-xl border border-white/15 bg-black/80 p-3 shadow-2xl backdrop-blur-md">
                       <div className="flex items-center justify-between gap-2">
                         <p className="truncate text-xs font-bold text-white">
                           Servers · {channel.name} (fastest first)
@@ -3153,28 +3220,28 @@ export function WatchView({
                       </button>
                     </div>
                   </div>
-                </>
+                </div>
               )}
 
               {/* Steps 2, 3, 4: Dynamic Horizontal Strip matching Settings */}
-              {downStep >= 2 && activeMode !== 'none' && (
-                <div className="space-y-1.5">
+              {displayStep >= 2 && displayMode !== 'none' && (
+                <div key={`step-${displayStep}`} className={`space-y-1.5 ${stepEnterClass}`}>
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="truncate font-bold text-white">
                       {multiViewMode > 1 ? `Screen ${focusedSlot + 1} · ` : ''}
-                      {activeMode === 'recent'
+                      {displayMode === 'recent'
                         ? 'Recent Channels'
-                        : activeMode === 'frequent'
+                        : displayMode === 'frequent'
                         ? 'Most Frequently Watched'
-                        : activeMode === 'favorite'
+                        : displayMode === 'favorite'
                         ? 'Favorite Channels'
-                        : activeMode === 'category'
-                        ? `Category · ${stripCategory}`
+                        : displayMode === 'category'
+                        ? `Category · ${displayStripCategory}`
                         : `All Channels · ${currentEffectiveCategory} (${inCategoryIdx + 1}/${currentCategoryChannels.length})`}
                     </span>
                     <span className="shrink-0 pl-2 text-[#b4b4be] tabular-nums">
                       <span>
-                        {cursorStripIdx + 1}/{activeStripChannels.length}
+                        {displayCursorStripIdx + 1}/{displayStripChannels.length}
                       </span>
                       {showRemoteHints && (
                         <span
@@ -3184,11 +3251,11 @@ export function WatchView({
                           {' · '}
                           {isConfirmStripNav
                             ? '← / → move · OK to play'
-                            : activeMode === 'category'
+                            : displayMode === 'category'
                             ? categoryNames.length > 1
                               ? '← prev cat · → next cat'
                               : '← prev · → next'
-                            : activeMode === 'recent'
+                            : displayMode === 'recent'
                             ? '← prev · → next'
                             : '← / → switch'}
                         </span>
@@ -3199,41 +3266,41 @@ export function WatchView({
                     <div
                       className="flex w-max gap-2.5 py-1"
                       style={{
-                        paddingLeft: `${4 + stripLeftSpacerPx}px`,
-                        paddingRight: `${4 + stripRightSpacerPx}px`,
+                        paddingLeft: `${4 + displayLeftSpacerPx}px`,
+                        paddingRight: `${4 + displayRightSpacerPx}px`,
                       }}
                     >
-                      {windowedStripChannels.map((item, localIdx) => {
-                        const idx = windowStart + localIdx;
+                      {displayWindowedStrip.map((item, localIdx) => {
+                        const idx = displayWindowStart + localIdx;
                         const isRunning = item.id === activeDisplayChannel.id;
-                        const isHighlighted = isConfirmStripNav ? idx === cursorStripIdx : isRunning;
+                        const isHighlighted = isConfirmStripNav ? idx === displayCursorStripIdx : isRunning;
                         const badge =
                           isConfirmStripNav && isHighlighted && !isRunning
                             ? 'OK'
-                            : activeMode === 'recent'
+                            : displayMode === 'recent'
                             ? isRunning
                               ? 'PLAYING'
-                              : idx < activeStripIdx
+                              : idx < displayActiveStripIdx
                               ? 'LEFT'
                               : 'NEXT'
-                            : activeMode === 'frequent'
+                            : displayMode === 'frequent'
                             ? isRunning
                               ? 'PLAYING'
                               : watchCounts[item.id]
                               ? `${watchCounts[item.id]}x`
                               : null
-                            : activeMode === 'favorite'
+                            : displayMode === 'favorite'
                             ? isRunning
                               ? 'PLAYING'
                               : favorites.has(item.id)
                               ? '★ FAV'
                               : null
-                            : activeMode === 'category'
+                            : displayMode === 'category'
                             ? isRunning
                               ? 'PLAYING'
                               : idx === 0
                               ? 'FIRST'
-                              : idx === activeStripChannels.length - 1
+                              : idx === displayStripChannels.length - 1
                               ? 'LAST'
                               : null
                             : isRunning
@@ -3241,25 +3308,25 @@ export function WatchView({
                             : getDisplayCategory(item, categoryMap, brandByChannelId);
                         return (
                           <button
-                            key={`${activeMode}-${item.id}`}
+                            key={`${displayMode}-${item.id}`}
                             type="button"
                             onClick={() => {
                               setBrowseStripIdx(idx);
                               switchChannelKeepStep(
                                 item,
-                                downStep,
-                                activeMode === 'recent',
-                                idx < activeStripIdx ? -1 : 1,
-                                activeMode === 'recent' ||
-                                  activeMode === 'frequent' ||
-                                  activeMode === 'favorite' ||
-                                  activeMode === 'category' ||
-                                  activeMode === 'all'
-                                  ? activeMode
+                                displayStep,
+                                displayMode === 'recent',
+                                idx < displayActiveStripIdx ? -1 : 1,
+                                displayMode === 'recent' ||
+                                  displayMode === 'frequent' ||
+                                  displayMode === 'favorite' ||
+                                  displayMode === 'category' ||
+                                  displayMode === 'all'
+                                  ? displayMode
                                   : 'all',
-                                activeMode === 'all'
+                                displayMode === 'all'
                                   ? getDisplayCategory(item, categoryMap, brandByChannelId)
-                                  : stripCategory
+                                  : displayStripCategory
                               );
                             }}
                             className={`group/strip flex w-36 shrink-0 flex-col gap-1 text-left transition-transform duration-150 ease-out will-change-transform focus:outline-none ${
@@ -3318,7 +3385,7 @@ export function WatchView({
               {/* Dynamic indicator showing enabled steps with step number & active mode */}
               <div className="mt-2 flex items-center justify-center gap-3">
                 {enabledSteps.map((stepNum) => {
-                  const active = downStep === stepNum;
+                  const active = displayStep === stepNum;
                   const label = `${stepNum} · ${stepModeTitle(modeForStep(stepNum))}`;
                   return (
                     <button
@@ -3332,12 +3399,12 @@ export function WatchView({
                         setPendingSwitch((prev) => (prev ? { ...prev, step: stepNum } : prev));
                         bumpControlsTimer(false);
                       }}
-                      className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                      className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] transition-all duration-200 ease-out ${
                         active ? 'font-bold text-white' : 'font-medium text-[#9b9ba8] hover:text-white'
                       }`}
                     >
                       <span
-                        className={`rounded-full ${
+                        className={`rounded-full transition-all duration-200 ease-out ${
                           active ? `h-1.5 w-1.5 ${accentClass}` : 'h-1 w-1 bg-white/30'
                         }`}
                       />
@@ -3346,6 +3413,8 @@ export function WatchView({
                   );
                 })}
               </div>
+              </>
+              )}
             </div>
               );
             })()}

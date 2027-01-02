@@ -51,6 +51,8 @@ internal data class BackupAppSnapshot(
     val autoBufferBoost: Boolean = true,
     val serverTimeoutSeconds: Int = 4,
     val autoAudioLeveling: Boolean = true,
+    val recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+    val frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
     val showHomeFavorites: Boolean,
     val showHomeFrequent: Boolean,
     val showHomeRecent: Boolean,
@@ -122,6 +124,8 @@ internal suspend fun exportFullAppBackup(
             autoBufferBoost = snapshot.autoBufferBoost,
             serverTimeoutSeconds = snapshot.serverTimeoutSeconds,
             autoAudioLeveling = snapshot.autoAudioLeveling,
+            recentWatchLimit = snapshot.recentWatchLimit,
+            frequentWatchLimit = snapshot.frequentWatchLimit,
             showHomeFavorites = snapshot.showHomeFavorites,
             showHomeFrequent = snapshot.showHomeFrequent,
             showHomeRecent = snapshot.showHomeRecent,
@@ -243,7 +247,7 @@ internal suspend fun restoreFullAppBackup(
         targetScope = PlaylistScope.STANDARD
     )
 
-    val nextRecentIds = parsed.recentIds?.take(CatalogData.MAX_RECENT_DISPLAY) ?: current.recentIds
+    val nextRecentIds = parsed.recentIds?.take(CatalogData.MAX_RECENT_HISTORY) ?: current.recentIds
     val nextWatchCounts = parsed.watchCounts ?: current.watchCounts
     val nextSyncOffsets = parsed.channelSyncOffsets ?: current.channelSyncOffsets
     val importedLastScan = parsed.lastScanAt ?: 0L
@@ -277,6 +281,8 @@ internal suspend fun restoreFullAppBackup(
     val nextAutoBufferBoost = s?.autoBufferBoost ?: current.autoBufferBoost
     val nextServerTimeoutSeconds = s?.serverTimeoutSeconds?.coerceIn(1, 10) ?: current.serverTimeoutSeconds
     val nextAutoAudioLeveling = s?.autoAudioLeveling ?: current.autoAudioLeveling
+    val nextRecentWatchLimit = s?.recentWatchLimit?.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX) ?: current.recentWatchLimit
+    val nextFrequentWatchLimit = s?.frequentWatchLimit?.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX) ?: current.frequentWatchLimit
     val nextShowFav = s?.showHomeFavorites ?: current.showHomeFavorites
     val nextShowFreq = s?.showHomeFrequent ?: current.showHomeFrequent
     val nextShowRec = s?.showHomeRecent ?: current.showHomeRecent
@@ -329,7 +335,7 @@ internal suspend fun restoreFullAppBackup(
         nextIncFavIds = incFavPair.first
         nextIncFavSnaps = incFavPair.second
         nextIncWatchCounts = p2.watchCounts
-        p2.recentIds?.let { nextIncRecentIds = it.take(CatalogData.MAX_RECENT_DISPLAY) }
+        p2.recentIds?.let { nextIncRecentIds = it.take(CatalogData.MAX_RECENT_HISTORY) }
         p2.channelSyncOffsets?.let { nextIncSyncOffsets = it }
     }
 
@@ -372,6 +378,8 @@ internal suspend fun restoreFullAppBackup(
         prefsRepo.saveAutoBufferBoost(nextAutoBufferBoost)
         prefsRepo.saveServerTimeoutSeconds(nextServerTimeoutSeconds)
         prefsRepo.saveAutoAudioLeveling(nextAutoAudioLeveling)
+        prefsRepo.saveRecentWatchLimit(nextRecentWatchLimit)
+        prefsRepo.saveFrequentWatchLimit(nextFrequentWatchLimit)
         prefsRepo.saveShowHomeFavorites(nextShowFav)
         prefsRepo.saveShowHomeFrequent(nextShowFreq)
         prefsRepo.saveShowHomeRecent(nextShowRec)
@@ -439,6 +447,8 @@ internal suspend fun restoreFullAppBackup(
         autoBufferBoost = nextAutoBufferBoost,
         serverTimeoutSeconds = nextServerTimeoutSeconds,
         autoAudioLeveling = nextAutoAudioLeveling,
+        recentWatchLimit = nextRecentWatchLimit,
+        frequentWatchLimit = nextFrequentWatchLimit,
         showHomeFavorites = nextShowFav,
         showHomeFrequent = nextShowFreq,
         showHomeRecent = nextShowRec,

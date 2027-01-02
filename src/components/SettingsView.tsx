@@ -686,6 +686,83 @@ export function SettingsView({
             </div>
           </section>
 
+          {/* Frequently Watched & Recently Watched Limits */}
+          <section className="space-y-4 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
+                    Frequently Watched limit
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#b4b4be]">
+                    Maximum channels shown in the Frequently Watched row on Home (default 10, range 1–100).
+                  </p>
+                </div>
+                <span className="text-sm font-bold text-[#e50914] tabular-nums">
+                  {store.frequentWatchLimit} ch
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {[10, 15, 20].map((preset) => (
+                  <TvActionButton
+                    key={`freq_${preset}`}
+                    label={String(preset)}
+                    primary={store.frequentWatchLimit === preset}
+                    compact
+                    onClick={() => store.setFrequentWatchLimit(preset)}
+                  />
+                ))}
+                <TvActionButton
+                  label="−1"
+                  compact
+                  onClick={() => store.setFrequentWatchLimit(Math.max(1, store.frequentWatchLimit - 1))}
+                />
+                <TvActionButton
+                  label="+1"
+                  compact
+                  onClick={() => store.setFrequentWatchLimit(Math.min(100, store.frequentWatchLimit + 1))}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2.5 border-t border-white/6 pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#f5f5f7]">
+                    Recently Watched limit
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#b4b4be]">
+                    Maximum channels shown in the Recently Watched row on Home (up to 100 stored in history).
+                  </p>
+                </div>
+                <span className="text-sm font-bold text-[#e50914] tabular-nums">
+                  {store.recentWatchLimit} ch
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {[10, 15, 20].map((preset) => (
+                  <TvActionButton
+                    key={`rec_${preset}`}
+                    label={String(preset)}
+                    primary={store.recentWatchLimit === preset}
+                    compact
+                    onClick={() => store.setRecentWatchLimit(preset)}
+                  />
+                ))}
+                <TvActionButton
+                  label="−1"
+                  compact
+                  onClick={() => store.setRecentWatchLimit(Math.max(1, store.recentWatchLimit - 1))}
+                />
+                <TvActionButton
+                  label="+1"
+                  compact
+                  onClick={() => store.setRecentWatchLimit(Math.min(100, store.recentWatchLimit + 1))}
+                />
+              </div>
+            </div>
+          </section>
+
           {/* Custom brand categories */}
           <section className="space-y-3 rounded-xl border border-white/8 bg-[#141419] p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">

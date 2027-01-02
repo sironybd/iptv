@@ -9,7 +9,13 @@ import java.util.Locale
 
 object CatalogData {
     const val MIN_CATEGORY_CHANNELS = 11 // Strictly more than 10 channels to be its own category; else "Other"
-    const val MAX_RECENT_DISPLAY = 10    // Show at most 10 recently watched channels
+    const val MAX_RECENT_DISPLAY = 10    // Default limit for recently watched channels
+    const val MAX_RECENT_HISTORY = 100   // Retain up to 100 recent IDs so raising the display limit reveals more right away
+    const val MAX_FREQUENT_DEFAULT = 10  // Default limit for frequently watched channels
+    const val WATCH_LIMIT_MIN = 1
+    const val WATCH_LIMIT_MAX = 100
+    const val DELETED_PLAYLIST_RETENTION_DAYS = 7
+    const val DELETED_PLAYLIST_RETENTION_MS = 7L * 86_400_000L
     const val ALL_LANGUAGES_SENTINEL = "__ALL__"
     val DEFAULT_SELECTED_LANGUAGES: Set<String> = setOf("Bangla", "Hindi")
     val PRIORITY_LANGUAGES_DISPLAY: List<String> = listOf("Bangla", "Hindi", "Urdu", "English", "Chinese")

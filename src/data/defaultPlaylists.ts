@@ -538,7 +538,13 @@ export function rankRelatedChannels(
 }
 
 export const MIN_CATEGORY_CHANNELS = 11; // Strictly more than 10 channels to be its own category; else "Other"
-export const MAX_RECENT_DISPLAY = 10;    // Show at most 10 recently watched channels
+export const MAX_RECENT_DISPLAY = 10;    // Default visible recently watched channels
+export const MAX_FREQUENT_DEFAULT = 10;  // Default visible frequently watched channels
+export const MAX_RECENT_HISTORY = 100;   // Retain up to 100 recent IDs so raising the limit shows more
+export const WATCH_LIMIT_MIN = 1;
+export const WATCH_LIMIT_MAX = 100;
+export const DELETED_PLAYLIST_RETENTION_DAYS = 7;
+export const DELETED_PLAYLIST_RETENTION_MS = DELETED_PLAYLIST_RETENTION_DAYS * 86_400_000;
 
 export function buildDisplayCategories(
   channels: IptvChannel[],

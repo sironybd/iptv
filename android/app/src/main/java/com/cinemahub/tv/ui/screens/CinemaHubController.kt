@@ -426,24 +426,35 @@ internal fun hideScopeChannel(
     channelId: String
 ) {
     val target = state.scopeState(targetScope)
-    scope.launch {
-        val targetCh = target.channels.firstOrNull { it.id == channelId } ?: target.favoriteSnapshots[channelId]
-        target.hiddenIds = target.hiddenIds + channelId
+    val targetCh = target.channels.firstOrNull { it.id == channelId } ?: target.favoriteSnapshots[channelId]
+    val nextHiddenIds = target.hiddenIds + channelId
+    val nextHiddenOrder = listOf(channelId) + target.hiddenOrder.filterNot { it == channelId }
+    val nextHiddenSnaps = if (targetCh != null) target.hiddenSnapshots + (channelId to targetCh) else target.hiddenSnapshots
+    val nextFavIds = target.favoriteIds - channelId
+    val nextFavSnaps = target.favoriteSnapshots - channelId
+    val nextWatchCounts = target.watchCounts - channelId
+    val nextRecentIds = if (targetScope == PlaylistScope.STANDARD) target.recentIds.filterNot { it == channelId } else target.recentIds
+
+    target.hiddenIds = nextHiddenIds
+    target.hiddenOrder = nextHiddenOrder
+    if (targetCh != null) target.hiddenSnapshots = nextHiddenSnaps
+    target.favoriteIds = nextFavIds
+    target.favoriteSnapshots = nextFavSnaps
+    target.watchCounts = nextWatchCounts
+    if (targetScope == PlaylistScope.STANDARD) target.recentIds = nextRecentIds
+
+    scope.launch(Dispatchers.IO) {
         if (targetCh != null) {
-            target.hiddenSnapshots = target.hiddenSnapshots + (channelId to targetCh)
-            prefsRepo.saveHiddenSnapshots(targetScope, target.hiddenSnapshots)
+            runCatching { prefsRepo.saveHiddenSnapshots(targetScope, nextHiddenSnaps) }
         }
-        target.favoriteIds = target.favoriteIds - channelId
-        target.favoriteSnapshots = target.favoriteSnapshots - channelId
-        target.watchCounts = target.watchCounts - channelId
-        prefsRepo.saveHiddenIds(targetScope, target.hiddenIds)
-        prefsRepo.saveFavorites(targetScope, target.favoriteIds)
-        prefsRepo.saveFavoriteSnapshots(targetScope, target.favoriteSnapshots)
+        runCatching { prefsRepo.saveHiddenIds(targetScope, nextHiddenIds) }
+        runCatching { prefsRepo.saveHiddenOrder(targetScope, nextHiddenOrder) }
+        runCatching { prefsRepo.saveFavorites(targetScope, nextFavIds) }
+        runCatching { prefsRepo.saveFavoriteSnapshots(targetScope, nextFavSnaps) }
         if (targetScope == PlaylistScope.STANDARD) {
-            target.recentIds = target.recentIds.filterNot { it == channelId }
-            prefsRepo.saveRecent(PlaylistScope.STANDARD, target.recentIds)
+            runCatching { prefsRepo.saveRecent(PlaylistScope.STANDARD, nextRecentIds) }
         }
-        prefsRepo.saveWatchCounts(targetScope, target.watchCounts)
+        runCatching { prefsRepo.saveWatchCounts(targetScope, nextWatchCounts) }
     }
 }
 
@@ -455,20 +466,25 @@ internal fun unhideScopeChannel(
     channelId: String
 ) {
     val target = state.scopeState(targetScope)
-    scope.launch {
-        val item = target.channels.firstOrNull { it.id == channelId } ?: target.hiddenSnapshots[channelId]
-        val normUrl = item?.streamUrl?.let { CatalogData.normalizeStreamUrl(it) }.orEmpty()
-        val matchIds = HashSet<String>().apply {
-            add(channelId)
-            if (normUrl.isNotEmpty()) {
-                target.channels.forEach { if (CatalogData.normalizeStreamUrl(it.streamUrl) == normUrl) add(it.id) }
-                target.hiddenSnapshots.forEach { (id, snap) -> if (CatalogData.normalizeStreamUrl(snap.streamUrl) == normUrl) add(id) }
-            }
+    val item = target.channels.firstOrNull { it.id == channelId } ?: target.hiddenSnapshots[channelId]
+    val normUrl = item?.streamUrl?.let { CatalogData.normalizeStreamUrl(it) }.orEmpty()
+    val matchIds = HashSet<String>().apply {
+        add(channelId)
+        if (normUrl.isNotEmpty()) {
+            target.channels.forEach { if (CatalogData.normalizeStreamUrl(it.streamUrl) == normUrl) add(it.id) }
+            target.hiddenSnapshots.forEach { (id, snap) -> if (CatalogData.normalizeStreamUrl(snap.streamUrl) == normUrl) add(id) }
         }
-        target.hiddenIds = target.hiddenIds - matchIds
-        target.hiddenSnapshots = target.hiddenSnapshots.filterKeys { !matchIds.contains(it) }
-        prefsRepo.saveHiddenIds(targetScope, target.hiddenIds)
-        prefsRepo.saveHiddenSnapshots(targetScope, target.hiddenSnapshots)
+    }
+    val nextIds = target.hiddenIds - matchIds
+    val nextOrder = target.hiddenOrder.filterNot { matchIds.contains(it) }
+    val nextSnaps = target.hiddenSnapshots.filterKeys { !matchIds.contains(it) }
+    target.hiddenIds = nextIds
+    target.hiddenOrder = nextOrder
+    target.hiddenSnapshots = nextSnaps
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveHiddenIds(targetScope, nextIds) }
+        runCatching { prefsRepo.saveHiddenOrder(targetScope, nextOrder) }
+        runCatching { prefsRepo.saveHiddenSnapshots(targetScope, nextSnaps) }
     }
 }
 
@@ -479,11 +495,123 @@ internal fun restoreAllHiddenChannels(
     targetScope: PlaylistScope
 ) {
     val target = state.scopeState(targetScope)
-    scope.launch {
-        target.hiddenIds = emptySet()
-        target.hiddenSnapshots = emptyMap()
-        prefsRepo.saveHiddenIds(targetScope, emptySet())
-        prefsRepo.saveHiddenSnapshots(targetScope, emptyMap())
+    target.hiddenIds = emptySet()
+    target.hiddenOrder = emptyList()
+    target.hiddenSnapshots = emptyMap()
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveHiddenIds(targetScope, emptySet()) }
+        runCatching { prefsRepo.saveHiddenOrder(targetScope, emptyList()) }
+        runCatching { prefsRepo.saveHiddenSnapshots(targetScope, emptyMap()) }
+    }
+}
+
+internal fun recordChannelFailure(
+    state: CinemaHubUiState,
+    scope: CoroutineScope,
+    prefsRepo: PreferencesRepository,
+    targetScope: PlaylistScope,
+    channelId: String
+) {
+    if (channelId.isBlank()) return
+    val target = state.scopeState(targetScope)
+    val prev = target.channelFailureStats[channelId]
+    val nextStat = com.cinemahub.tv.data.ChannelFailureStat(
+        count = (prev?.count ?: 0) + 1,
+        lastFailedAt = System.currentTimeMillis()
+    )
+    val nextMap = target.channelFailureStats + (channelId to nextStat)
+    target.channelFailureStats = nextMap
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveChannelFailureStats(targetScope, nextMap) }
+    }
+}
+
+internal fun resetChannelFailure(
+    state: CinemaHubUiState,
+    scope: CoroutineScope,
+    prefsRepo: PreferencesRepository,
+    targetScope: PlaylistScope,
+    channelId: String
+) {
+    val target = state.scopeState(targetScope)
+    if (!target.channelFailureStats.containsKey(channelId)) return
+    val nextMap = target.channelFailureStats - channelId
+    target.channelFailureStats = nextMap
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveChannelFailureStats(targetScope, nextMap) }
+    }
+}
+
+internal fun softDeletePlaylist(
+    state: CinemaHubUiState,
+    scope: CoroutineScope,
+    prefsRepo: PreferencesRepository,
+    targetScope: PlaylistScope,
+    playlistId: String
+) {
+    val target = state.scopeState(targetScope)
+    val pl = target.playlists.firstOrNull { it.id == playlistId } ?: return
+    val plChannels = target.channels.filter { it.playlistId == playlistId }
+    val entry = com.cinemahub.tv.data.DeletedPlaylistEntry(
+        playlist = pl,
+        channels = plChannels,
+        deletedAt = System.currentTimeMillis()
+    )
+    val nextPls = target.playlists.filterNot { it.id == playlistId }
+    val nextChs = target.channels.filterNot { it.playlistId == playlistId }
+    val nextDeleted = (listOf(entry) + target.deletedPlaylists.filterNot { it.playlist.id == playlistId })
+        .sortedByDescending { it.deletedAt }
+    val favSnap = target.favoriteIds
+    target.playlists = nextPls
+    target.channels = nextChs
+    target.deletedPlaylists = nextDeleted
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.savePlaylists(targetScope, nextPls) }
+        runCatching { prefsRepo.saveCachedChannels(targetScope, nextChs, favSnap) }
+        runCatching { prefsRepo.saveDeletedPlaylists(targetScope, nextDeleted) }
+    }
+}
+
+internal fun restoreDeletedPlaylist(
+    state: CinemaHubUiState,
+    scope: CoroutineScope,
+    prefsRepo: PreferencesRepository,
+    targetScope: PlaylistScope,
+    playlistId: String
+) {
+    val target = state.scopeState(targetScope)
+    val entry = target.deletedPlaylists.firstOrNull { it.playlist.id == playlistId } ?: return
+    val nextDeleted = target.deletedPlaylists.filterNot { it.playlist.id == playlistId }
+    val existingIds = target.playlists.mapTo(HashSet()) { it.id }
+    val mergedChs = (target.channels.filterNot { it.playlistId == playlistId } + entry.channels)
+    val mergedPls = if (existingIds.contains(playlistId)) {
+        recomputePlaylistCounts(target.playlists, mergedChs)
+    } else {
+        recomputePlaylistCounts(listOf(entry.playlist) + target.playlists, mergedChs)
+    }
+    val favSnap = target.favoriteIds
+    target.deletedPlaylists = nextDeleted
+    target.channels = mergedChs
+    target.playlists = mergedPls
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveDeletedPlaylists(targetScope, nextDeleted) }
+        runCatching { prefsRepo.savePlaylists(targetScope, mergedPls) }
+        runCatching { prefsRepo.saveCachedChannels(targetScope, mergedChs, favSnap) }
+    }
+}
+
+internal fun permanentlyDeletePlaylist(
+    state: CinemaHubUiState,
+    scope: CoroutineScope,
+    prefsRepo: PreferencesRepository,
+    targetScope: PlaylistScope,
+    playlistId: String
+) {
+    val target = state.scopeState(targetScope)
+    val nextDeleted = target.deletedPlaylists.filterNot { it.playlist.id == playlistId }
+    target.deletedPlaylists = nextDeleted
+    scope.launch(Dispatchers.IO) {
+        runCatching { prefsRepo.saveDeletedPlaylists(targetScope, nextDeleted) }
     }
 }
 
@@ -497,7 +625,10 @@ internal fun deleteProfile2Data(
     state.inc.favoriteIds = emptySet()
     state.inc.favoriteSnapshots = emptyMap()
     state.inc.hiddenIds = emptySet()
+    state.inc.hiddenOrder = emptyList()
     state.inc.hiddenSnapshots = emptyMap()
+    state.inc.channelFailureStats = emptyMap()
+    state.inc.deletedPlaylists = emptyList()
     state.inc.multiViewSlots = emptyList()
     state.inc.watchCounts = emptyMap()
     state.inc.recentIds = emptyList()
@@ -558,6 +689,8 @@ internal suspend fun runProgressiveAppBoot(
     state.autoBufferBoost = boot.autoBufferBoost
     state.serverTimeoutSeconds = boot.serverTimeoutSeconds
     state.autoAudioLeveling = boot.autoAudioLeveling
+    state.recentWatchLimit = boot.recentWatchLimit
+    state.frequentWatchLimit = boot.frequentWatchLimit
     state.showHomeFavorites = boot.showHomeFavorites
     state.showHomeFrequent = boot.showHomeFrequent
     state.showHomeRecent = boot.showHomeRecent
@@ -577,7 +710,9 @@ internal suspend fun runProgressiveAppBoot(
     state.std.watchCounts = boot.watchCounts
     state.std.channelSyncOffsets = boot.channelSyncOffsets
     state.std.hiddenIds = boot.hiddenIds
+    state.std.hiddenOrder = boot.hiddenOrder
     state.std.hiddenSnapshots = boot.hiddenSnapshots
+    state.std.channelFailureStats = boot.channelFailureStats
     state.selectedLanguages = boot.selectedLanguages
 
     val fastPreview = if (boot.homePreviewChannels.isNotEmpty()) {
@@ -614,7 +749,9 @@ internal suspend fun runProgressiveAppBoot(
         state.inc.favoriteIds = boot.incFavoriteIds
         state.inc.favoriteSnapshots = boot.incFavoriteSnapshots
         state.inc.hiddenIds = boot.incHiddenIds
+        state.inc.hiddenOrder = boot.incHiddenOrder
         state.inc.hiddenSnapshots = boot.incHiddenSnapshots
+        state.inc.channelFailureStats = boot.incChannelFailureStats
         state.inc.watchCounts = boot.incWatchCounts
         state.inc.recentIds = boot.incRecentIds
         state.inc.channelSyncOffsets = boot.incChannelSyncOffsets
@@ -625,9 +762,15 @@ internal suspend fun runProgressiveAppBoot(
 
     val stdMultiSlots = runCatching { prefsRepo.loadMultiViewSlots(PlaylistScope.STANDARD) }.getOrDefault(emptyList())
     state.std.multiViewSlots = stdMultiSlots
+    val stdDeleted = runCatching { prefsRepo.loadDeletedPlaylists(PlaylistScope.STANDARD) }.getOrDefault(emptyList())
+    state.std.deletedPlaylists = stdDeleted
+    scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveDeletedPlaylists(PlaylistScope.STANDARD, stdDeleted) } }
     if (!expired) {
         val incMultiSlots = runCatching { prefsRepo.loadMultiViewSlots(PlaylistScope.INCOGNITO) }.getOrDefault(emptyList())
         state.inc.multiViewSlots = incMultiSlots
+        val incDeleted = runCatching { prefsRepo.loadDeletedPlaylists(PlaylistScope.INCOGNITO) }.getOrDefault(emptyList())
+        state.inc.deletedPlaylists = incDeleted
+        scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveDeletedPlaylists(PlaylistScope.INCOGNITO, incDeleted) } }
     }
 
     val fullStd = runCatching {

@@ -203,8 +203,8 @@ private fun rememberDerivedCatalogs(state: CinemaHubUiState): DerivedCatalogs {
         buildPinnedSidebarItems(state.sidebarPinned, detectedBrandGroups, settingsBrandGroups, baseCategories)
     }
     val offlineCount = (visibleStandardChannels.size - allWorkingUnfiltered.size).coerceAtLeast(0)
-    val hiddenChannels = remember(std.channels, std.hiddenIds, std.hiddenSnapshots, hiddenStreamUrls) {
-        buildHiddenChannelList(std.channels, std.hiddenIds, std.hiddenSnapshots, hiddenStreamUrls)
+    val hiddenChannels = remember(std.channels, std.hiddenIds, std.hiddenSnapshots, hiddenStreamUrls, std.hiddenOrder) {
+        buildHiddenChannelList(std.channels, std.hiddenIds, std.hiddenSnapshots, hiddenStreamUrls, std.hiddenOrder)
     }
     val favoriteChannels = remember(visibleStandardChannels, std.favoriteIds, std.favoriteSnapshots, std.hiddenIds, hiddenStreamUrls) {
         buildFavoriteChannelList(visibleStandardChannels, std.favoriteIds, std.favoriteSnapshots, std.hiddenIds, hiddenStreamUrls)
@@ -236,8 +236,8 @@ private fun rememberDerivedCatalogs(state: CinemaHubUiState): DerivedCatalogs {
     val incDetectedBrandGroups = remember(incWorkingChannels) {
         CatalogData.detectBrandGroups(incWorkingChannels)
     }
-    val incHiddenChannels = remember(inc.channels, inc.hiddenIds, inc.hiddenSnapshots, incHiddenStreamUrls) {
-        buildHiddenChannelList(inc.channels, inc.hiddenIds, inc.hiddenSnapshots, incHiddenStreamUrls)
+    val incHiddenChannels = remember(inc.channels, inc.hiddenIds, inc.hiddenSnapshots, incHiddenStreamUrls, inc.hiddenOrder) {
+        buildHiddenChannelList(inc.channels, inc.hiddenIds, inc.hiddenSnapshots, incHiddenStreamUrls, inc.hiddenOrder)
     }
     val incFavoriteChannels = remember(incVisibleChannels, inc.favoriteIds, inc.favoriteSnapshots, inc.hiddenIds, incHiddenStreamUrls) {
         buildFavoriteChannelList(incVisibleChannels, inc.favoriteIds, inc.favoriteSnapshots, inc.hiddenIds, incHiddenStreamUrls)
@@ -678,8 +678,10 @@ private fun CinemaHubPlayerRoute(
         incognito = wScope == PlaylistScope.INCOGNITO,
         onToggleFavorite = { toggleFavoriteChannel(state, scope, prefsRepo, wScope, it) },
         onHideChannel = { hideScopeChannel(state, scope, prefsRepo, wScope, it) },
+        onRecordChannelFailure = { recordChannelFailure(state, scope, prefsRepo, wScope, it) },
         onChannelChanged = { next ->
-            val updatedRecent = (listOf(next.id) + target.recentIds.filter { it != next.id }).take(CatalogData.MAX_RECENT_DISPLAY)
+            state.lastWatchedChannelId = next.id
+            val updatedRecent = (listOf(next.id) + target.recentIds.filter { it != next.id }).take(CatalogData.MAX_RECENT_HISTORY)
             target.recentIds = updatedRecent
             val updatedCounts = HashMap(target.watchCounts)
             updatedCounts[next.id] = (updatedCounts[next.id] ?: 0) + 1
@@ -689,7 +691,13 @@ private fun CinemaHubPlayerRoute(
                 runCatching { prefsRepo.saveWatchCounts(wScope, updatedCounts) }
             }
         },
-        onClose = { state.activeWatch = null }
+        onClose = {
+            if (wScope == PlaylistScope.STANDARD && state.nav == NavSection.HOME) {
+                state.pendingHomeFocusChannelId = state.lastWatchedChannelId ?: ch.id
+            }
+            state.lastWatchedChannelId = null
+            state.activeWatch = null
+        }
     )
 }
 
@@ -731,6 +739,10 @@ private fun CinemaHubNavHost(
             showCategoryRows = state.showHomeCategories,
             customBrandRowsEnabled = state.customBrandRowsEnabled,
             disabledBrandGroups = state.disabledBrandGroups,
+            recentWatchLimit = state.recentWatchLimit,
+            frequentWatchLimit = state.frequentWatchLimit,
+            pendingFocusChannelId = state.pendingHomeFocusChannelId,
+            onConsumePendingFocus = { state.pendingHomeFocusChannelId = null },
             activeFilterType = state.activeSidebarFilter?.first,
             activeFilterKey = state.activeSidebarFilter?.second,
             activeFilterLabel = state.activeSidebarFilter?.third,
@@ -740,7 +752,10 @@ private fun CinemaHubNavHost(
             onSearchQueryChange = { state.searchQuery = it },
             onVoiceSearch = { onVoiceSearch { spoken -> state.searchQuery = spoken } },
             onSelectCategory = { state.selectedCategory = it },
-            onWatchChannel = { state.activeWatch = it to PlaylistScope.STANDARD },
+            onWatchChannel = {
+                state.lastWatchedChannelId = it.id
+                state.activeWatch = it to PlaylistScope.STANDARD
+            },
             onToggleFavorite = { toggleFavoriteChannel(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
             onHideChannel = { hideScopeChannel(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
             onRemoveRecent = { id ->
@@ -839,8 +854,10 @@ private fun CinemaHubPlaylistsRoute(
     PlaylistsIptvScreen(
         scope = PlaylistScope.STANDARD,
         playlists = state.std.playlists,
+        deletedPlaylists = state.std.deletedPlaylists,
         channels = derived.visibleStandardChannels,
         hiddenChannels = derived.hiddenChannels,
+        channelFailureStats = state.std.channelFailureStats,
         favoriteIds = state.std.favoriteIds,
         scanProgress = state.std.scanProgress,
         untestedEnabledCount = derived.untestedStdCount,
@@ -866,17 +883,9 @@ private fun CinemaHubPlaylistsRoute(
             state.std.playlists = state.std.playlists.map { if (it.id == id) it.copy(enabled = enabled) else it }
             scope.launch { prefsRepo.savePlaylists(PlaylistScope.STANDARD, state.std.playlists) }
         },
-        onDeletePlaylist = { id ->
-            state.std.playlists = state.std.playlists.filterNot { it.id == id }
-            state.std.channels = state.std.channels.filterNot { it.playlistId == id }
-            val plsSnap = state.std.playlists
-            val chSnap = state.std.channels
-            val favSnap = state.std.favoriteIds
-            scope.launch {
-                prefsRepo.savePlaylists(PlaylistScope.STANDARD, plsSnap)
-                prefsRepo.saveCachedChannels(PlaylistScope.STANDARD, chSnap, favSnap)
-            }
-        },
+        onDeletePlaylist = { id -> softDeletePlaylist(state, scope, prefsRepo, PlaylistScope.STANDARD, id) },
+        onRestoreDeletedPlaylist = { id -> restoreDeletedPlaylist(state, scope, prefsRepo, PlaylistScope.STANDARD, id) },
+        onPermanentlyDeletePlaylist = { id -> permanentlyDeletePlaylist(state, scope, prefsRepo, PlaylistScope.STANDARD, id) },
         onScanAll = { startChannelScan(state, scope, prefsRepo, serverClient, PlaylistScope.STANDARD, maxProbeCount = MAX_SCAN_BATCH_SIZE, continueUntestedOnly = false) },
         onContinueNext500 = { startChannelScan(state, scope, prefsRepo, serverClient, PlaylistScope.STANDARD, maxProbeCount = MAX_SCAN_BATCH_SIZE, continueUntestedOnly = true) },
         onScanAllRemaining = {
@@ -904,7 +913,9 @@ private fun CinemaHubPlaylistsRoute(
         },
         onWatchChannel = { state.activeWatch = it to PlaylistScope.STANDARD },
         onToggleFavorite = { toggleFavoriteChannel(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
+        onHideChannel = { hideScopeChannel(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
         onUnhideChannel = { unhideScopeChannel(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
+        onResetFailureStat = { resetChannelFailure(state, scope, prefsRepo, PlaylistScope.STANDARD, it) },
         onLockSidebarFocus = { state.sidebarFocusGuard = it }
     )
 }
@@ -923,10 +934,12 @@ private fun CinemaHubIncognitoRoute(
         autoDeleteDays = state.profile2AutoDeleteDays,
         lastUsedAt = state.profile2LastUsedAt,
         playlists = state.inc.playlists,
+        deletedPlaylists = state.inc.deletedPlaylists,
         channels = derived.incVisibleChannels,
         workingChannels = derived.incWorkingChannels,
         favoriteChannels = derived.incFavoriteChannels,
         hiddenChannels = derived.incHiddenChannels,
+        channelFailureStats = state.inc.channelFailureStats,
         favoriteIds = state.inc.favoriteIds,
         thumbnailSize = state.thumbnailSize,
         epgMap = state.inc.epgMap,
@@ -1001,17 +1014,9 @@ private fun CinemaHubIncognitoRoute(
             state.inc.playlists = state.inc.playlists.map { if (it.id == id) it.copy(enabled = enabled) else it }
             scope.launch { prefsRepo.savePlaylists(PlaylistScope.INCOGNITO, state.inc.playlists) }
         },
-        onDeletePlaylist = { id ->
-            state.inc.playlists = state.inc.playlists.filterNot { it.id == id }
-            state.inc.channels = state.inc.channels.filterNot { it.playlistId == id }
-            val plsSnap = state.inc.playlists
-            val chSnap = state.inc.channels
-            val favSnap = state.inc.favoriteIds
-            scope.launch {
-                prefsRepo.savePlaylists(PlaylistScope.INCOGNITO, plsSnap)
-                prefsRepo.saveCachedChannels(PlaylistScope.INCOGNITO, chSnap, favSnap)
-            }
-        },
+        onDeletePlaylist = { id -> softDeletePlaylist(state, scope, prefsRepo, PlaylistScope.INCOGNITO, id) },
+        onRestoreDeletedPlaylist = { id -> restoreDeletedPlaylist(state, scope, prefsRepo, PlaylistScope.INCOGNITO, id) },
+        onPermanentlyDeletePlaylist = { id -> permanentlyDeletePlaylist(state, scope, prefsRepo, PlaylistScope.INCOGNITO, id) },
         onScanAll = { startChannelScan(state, scope, prefsRepo, serverClient, PlaylistScope.INCOGNITO, maxProbeCount = MAX_SCAN_BATCH_SIZE, continueUntestedOnly = false) },
         onContinueNext500 = { startChannelScan(state, scope, prefsRepo, serverClient, PlaylistScope.INCOGNITO, maxProbeCount = MAX_SCAN_BATCH_SIZE, continueUntestedOnly = true) },
         onScanAllRemaining = {
@@ -1042,7 +1047,9 @@ private fun CinemaHubIncognitoRoute(
             state.activeWatch = it to PlaylistScope.INCOGNITO
         },
         onToggleFavorite = { toggleFavoriteChannel(state, scope, prefsRepo, PlaylistScope.INCOGNITO, it) },
-        onUnhideChannel = { unhideScopeChannel(state, scope, prefsRepo, PlaylistScope.INCOGNITO, it) }
+        onHideChannel = { hideScopeChannel(state, scope, prefsRepo, PlaylistScope.INCOGNITO, it) },
+        onUnhideChannel = { unhideScopeChannel(state, scope, prefsRepo, PlaylistScope.INCOGNITO, it) },
+        onResetFailureStat = { resetChannelFailure(state, scope, prefsRepo, PlaylistScope.INCOGNITO, it) }
     )
 }
 
@@ -1082,6 +1089,8 @@ private fun CinemaHubSettingsRoute(
         showHomeFrequent = state.showHomeFrequent,
         showHomeRecent = state.showHomeRecent,
         showHomeCategories = state.showHomeCategories,
+        recentWatchLimit = state.recentWatchLimit,
+        frequentWatchLimit = state.frequentWatchLimit,
         customBrandRowsEnabled = state.customBrandRowsEnabled,
         brandGroups = derived.detectedBrandGroups,
         disabledBrandGroups = state.disabledBrandGroups,
@@ -1217,6 +1226,16 @@ private fun CinemaHubSettingsRoute(
             val next = !state.showHomeCategories
             state.showHomeCategories = next
             scope.launch { prefsRepo.saveShowHomeCategories(next) }
+        },
+        onSetRecentWatchLimit = { limit ->
+            val clamped = limit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            state.recentWatchLimit = clamped
+            scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveRecentWatchLimit(clamped) } }
+        },
+        onSetFrequentWatchLimit = { limit ->
+            val clamped = limit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            state.frequentWatchLimit = clamped
+            scope.launch(Dispatchers.IO) { runCatching { prefsRepo.saveFrequentWatchLimit(clamped) } }
         },
         onToggleCustomBrandRows = {
             val next = !state.customBrandRowsEnabled

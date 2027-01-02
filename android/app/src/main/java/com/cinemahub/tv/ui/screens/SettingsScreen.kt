@@ -95,6 +95,8 @@ fun SettingsScreen(
     showHomeFrequent: Boolean,
     showHomeRecent: Boolean,
     showHomeCategories: Boolean,
+    recentWatchLimit: Int = CatalogData.MAX_RECENT_DISPLAY,
+    frequentWatchLimit: Int = CatalogData.MAX_FREQUENT_DEFAULT,
     customBrandRowsEnabled: Boolean,
     brandGroups: List<CatalogData.BrandGroup>,
     disabledBrandGroups: Set<String>,
@@ -149,6 +151,8 @@ fun SettingsScreen(
     onToggleHomeFrequent: () -> Unit,
     onToggleHomeRecent: () -> Unit,
     onToggleHomeCategories: () -> Unit,
+    onSetRecentWatchLimit: (Int) -> Unit = {},
+    onSetFrequentWatchLimit: (Int) -> Unit = {},
     onToggleCustomBrandRows: () -> Unit,
     onToggleBrandGroup: (String) -> Unit,
     onEnableAllBrandGroups: () -> Unit,
@@ -625,6 +629,112 @@ fun SettingsScreen(
                         statusText = if (enabled) "ON" else "OFF",
                         active = enabled,
                         onClick = action
+                    )
+                }
+            }
+
+            // Watch list display limits (default 10; presets 10/15/20 + manual -1 / +1)
+            val safeFreqLim = frequentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            val safeRecentLim = recentWatchLimit.coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)
+            val limitPresets = listOf(10, 15, 20)
+            SettingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Frequently Watched limit",
+                            color = CinemaText,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Maximum channels shown in the Frequently Watched row on Home (default 10, range 1–100).",
+                            color = CinemaMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "$safeFreqLim ch",
+                        color = CinemaRed,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    limitPresets.forEach { preset ->
+                        TvActionButton(
+                            label = "$preset",
+                            primary = safeFreqLim == preset,
+                            compact = true,
+                            onClick = { onSetFrequentWatchLimit(preset) }
+                        )
+                    }
+                    TvActionButton(
+                        label = "−1",
+                        compact = true,
+                        onClick = { onSetFrequentWatchLimit((safeFreqLim - 1).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)) }
+                    )
+                    TvActionButton(
+                        label = "+1",
+                        compact = true,
+                        onClick = { onSetFrequentWatchLimit((safeFreqLim + 1).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)) }
+                    )
+                }
+                SettingDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Recently Watched limit",
+                            color = CinemaText,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Maximum channels shown in the Recently Watched row on Home (up to 100 stored in history).",
+                            color = CinemaMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "$safeRecentLim ch",
+                        color = CinemaRed,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    limitPresets.forEach { preset ->
+                        TvActionButton(
+                            label = "$preset",
+                            primary = safeRecentLim == preset,
+                            compact = true,
+                            onClick = { onSetRecentWatchLimit(preset) }
+                        )
+                    }
+                    TvActionButton(
+                        label = "−1",
+                        compact = true,
+                        onClick = { onSetRecentWatchLimit((safeRecentLim - 1).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)) }
+                    )
+                    TvActionButton(
+                        label = "+1",
+                        compact = true,
+                        onClick = { onSetRecentWatchLimit((safeRecentLim + 1).coerceIn(CatalogData.WATCH_LIMIT_MIN, CatalogData.WATCH_LIMIT_MAX)) }
                     )
                 }
             }

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALL_LANGUAGES_SENTINEL,
   DEFAULT_PLAYLISTS,
+  DELETED_PLAYLIST_RETENTION_MS,
+  MAX_FREQUENT_DEFAULT,
   MAX_RECENT_DISPLAY,
+  MAX_RECENT_HISTORY,
+  WATCH_LIMIT_MAX,
+  WATCH_LIMIT_MIN,
   buildRunningChannelServers,
   dedupeChannels,
   extractPlaylistLinks,
@@ -17,7 +22,9 @@ import {
 import type {
   AutoDeleteDays,
   BufferProfile,
+  ChannelFailureStat,
   ChannelStatus,
+  DeletedPlaylistEntry,
   EpgMap,
   IptvChannel,
   IptvPlaylist,
@@ -68,6 +75,10 @@ const STORAGE = {
   showHomeFrequent: 'iptv_show_home_frequent_v1',
   showHomeRecent: 'iptv_show_home_recent_v1',
   showHomeCategories: 'iptv_show_home_categories_v1',
+  recentWatchLimit: 'iptv_recent_watch_limit_v1',
+  frequentWatchLimit: 'iptv_frequent_watch_limit_v1',
+  channelFailureStats: 'iptv_channel_failure_stats_v1',
+  incChannelFailureStats: 'iptv_inc_channel_failure_stats_v1',
   customBrandRowsEnabled: 'iptv_custom_brand_rows_enabled_v1',
   disabledBrandGroups: 'iptv_disabled_brand_groups_v1',
   disabledCategories: 'iptv_disabled_categories_v1',
@@ -430,6 +441,53 @@ export function useIptvStore() {
   const [showHomeCategories, setShowHomeCategories] = useState<boolean>(() =>
     readJson<boolean>(STORAGE.showHomeCategories, true)
   );
+  const [recentWatchLimit, setRecentWatchLimitRaw] = useState<number>(() => {
+    const raw = readJson<number>(STORAGE.recentWatchLimit, MAX_RECENT_DISPLAY);
+    return Number.isFinite(raw) ? Math.max(WATCH_LIMIT_MIN, Math.min(WATCH_LIMIT_MAX, Math.round(raw))) : MAX_RECENT_DISPLAY;
+  });
+  const setRecentWatchLimit = useCallback((limit: number) => {
+    const clamped = Math.max(WATCH_LIMIT_MIN, Math.min(WATCH_LIMIT_MAX, Math.round(limit)));
+    setRecentWatchLimitRaw(clamped);
+  }, []);
+  const [frequentWatchLimit, setFrequentWatchLimitRaw] = useState<number>(() => {
+    const raw = readJson<number>(STORAGE.frequentWatchLimit, MAX_FREQUENT_DEFAULT);
+    return Number.isFinite(raw) ? Math.max(WATCH_LIMIT_MIN, Math.min(WATCH_LIMIT_MAX, Math.round(raw))) : MAX_FREQUENT_DEFAULT;
+  });
+  const setFrequentWatchLimit = useCallback((limit: number) => {
+    const clamped = Math.max(WATCH_LIMIT_MIN, Math.min(WATCH_LIMIT_MAX, Math.round(limit)));
+    setFrequentWatchLimitRaw(clamped);
+  }, []);
+  const [channelFailureStats, setChannelFailureStats] = useState<Record<string, ChannelFailureStat>>(() => {
+    const saved = readJson<Record<string, ChannelFailureStat>>(STORAGE.channelFailureStats, {});
+    return saved && typeof saved === 'object' ? saved : {};
+  });
+  const [incChannelFailureStats, setIncChannelFailureStats] = useState<Record<string, ChannelFailureStat>>(() => {
+    const saved = readJson<Record<string, ChannelFailureStat>>(STORAGE.incChannelFailureStats, {});
+    return saved && typeof saved === 'object' ? saved : {};
+  });
+  const [deletedPlaylists, setDeletedPlaylists] = useState<DeletedPlaylistEntry[]>([]);
+  const [incDeletedPlaylists, setIncDeletedPlaylists] = useState<DeletedPlaylistEntry[]>([]);
+  const deletedLoadedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    const cutoff = Date.now() - DELETED_PLAYLIST_RETENTION_MS;
+    Promise.all([
+      idbGet<DeletedPlaylistEntry[]>('deleted_playlists_std'),
+      idbGet<DeletedPlaylistEntry[]>('deleted_playlists_inc'),
+    ]).then(([stdDel, incDel]) => {
+      if (!active) return;
+      deletedLoadedRef.current = true;
+      if (Array.isArray(stdDel)) {
+        setDeletedPlaylists(stdDel.filter((e) => e && e.playlist && typeof e.deletedAt === 'number' && e.deletedAt >= cutoff));
+      }
+      if (Array.isArray(incDel)) {
+        setIncDeletedPlaylists(incDel.filter((e) => e && e.playlist && typeof e.deletedAt === 'number' && e.deletedAt >= cutoff));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [customBrandRowsEnabled, setCustomBrandRowsEnabled] = useState<boolean>(() =>
     readJson<boolean>(STORAGE.customBrandRowsEnabled, true)
   );
@@ -686,7 +744,7 @@ export function useIptvStore() {
   }, [channels, favorites]);
   useEffect(() => writeJson(STORAGE.favorites, favorites), [favorites]);
   useEffect(() => writeJson(STORAGE.favoriteSnapshots, favoriteSnapshots), [favoriteSnapshots]);
-  useEffect(() => writeJson(STORAGE.recent, recentIds.slice(0, MAX_RECENT_DISPLAY)), [recentIds]);
+  useEffect(() => writeJson(STORAGE.recent, recentIds.slice(0, MAX_RECENT_HISTORY)), [recentIds]);
   useEffect(() => writeJson(STORAGE.watchCounts, watchCounts), [watchCounts]);
   useEffect(() => writeJson(STORAGE.channelSyncOffsets, channelSyncOffsets), [channelSyncOffsets]);
   useEffect(() => writeJson(STORAGE.hidden, hiddenIds), [hiddenIds]);
@@ -731,6 +789,16 @@ export function useIptvStore() {
   useEffect(() => writeJson(STORAGE.showHomeFrequent, showHomeFrequent), [showHomeFrequent]);
   useEffect(() => writeJson(STORAGE.showHomeRecent, showHomeRecent), [showHomeRecent]);
   useEffect(() => writeJson(STORAGE.showHomeCategories, showHomeCategories), [showHomeCategories]);
+  useEffect(() => writeJson(STORAGE.recentWatchLimit, recentWatchLimit), [recentWatchLimit]);
+  useEffect(() => writeJson(STORAGE.frequentWatchLimit, frequentWatchLimit), [frequentWatchLimit]);
+  useEffect(() => writeJson(STORAGE.channelFailureStats, channelFailureStats), [channelFailureStats]);
+  useEffect(() => writeJson(STORAGE.incChannelFailureStats, incChannelFailureStats), [incChannelFailureStats]);
+  useEffect(() => {
+    if (deletedLoadedRef.current) void idbSet('deleted_playlists_std', deletedPlaylists);
+  }, [deletedPlaylists]);
+  useEffect(() => {
+    if (deletedLoadedRef.current) void idbSet('deleted_playlists_inc', incDeletedPlaylists);
+  }, [incDeletedPlaylists]);
   useEffect(() => writeJson(STORAGE.customBrandRowsEnabled, customBrandRowsEnabled), [customBrandRowsEnabled]);
   useEffect(() => writeJson(STORAGE.disabledBrandGroups, disabledBrandGroups), [disabledBrandGroups]);
   useEffect(() => writeJson(STORAGE.disabledCategories, disabledCategories), [disabledCategories]);
@@ -1499,14 +1567,98 @@ export function useIptvStore() {
     []
   );
 
-  const deletePlaylist = useCallback((scope: PlaylistScope, id: string) => {
+  const deletePlaylist = useCallback(
+    (scope: PlaylistScope, id: string) => {
+      const now = Date.now();
+      if (scope === 'incognito') {
+        const pl = incPlaylists.find((p) => p.id === id);
+        if (pl) {
+          const plChs = incChannels.filter((c) => c.playlistId === id);
+          setIncDeletedPlaylists((prev) =>
+            [{ playlist: pl, channels: plChs, deletedAt: now }, ...prev.filter((e) => e.playlist.id !== id)]
+              .sort((a, b) => b.deletedAt - a.deletedAt)
+          );
+        }
+        setIncPlaylists((prev) => prev.filter((p) => p.id !== id));
+        setIncChannels((prev) => prev.filter((c) => c.playlistId !== id));
+      } else {
+        const pl = playlists.find((p) => p.id === id);
+        if (pl) {
+          const plChs = channels.filter((c) => c.playlistId === id);
+          setDeletedPlaylists((prev) =>
+            [{ playlist: pl, channels: plChs, deletedAt: now }, ...prev.filter((e) => e.playlist.id !== id)]
+              .sort((a, b) => b.deletedAt - a.deletedAt)
+          );
+        }
+        setPlaylists((prev) => prev.filter((p) => p.id !== id));
+        setChannels((prev) => prev.filter((c) => c.playlistId !== id));
+      }
+    },
+    [channels, incChannels, incPlaylists, playlists]
+  );
+
+  const restoreDeletedPlaylist = useCallback(
+    (scope: PlaylistScope, id: string) => {
+      if (scope === 'incognito') {
+        const entry = incDeletedPlaylists.find((e) => e.playlist.id === id);
+        if (!entry) return;
+        setIncDeletedPlaylists((prev) => prev.filter((e) => e.playlist.id !== id));
+        setIncChannels((prev) => {
+          const merged = [...prev.filter((c) => c.playlistId !== id), ...entry.channels];
+          setIncPlaylists((pls) => {
+            const exists = pls.some((p) => p.id === id);
+            const nextPls = exists ? pls : [entry.playlist, ...pls];
+            return recomputePlaylistCounts(nextPls, merged);
+          });
+          return merged;
+        });
+      } else {
+        const entry = deletedPlaylists.find((e) => e.playlist.id === id);
+        if (!entry) return;
+        setDeletedPlaylists((prev) => prev.filter((e) => e.playlist.id !== id));
+        setChannels((prev) => {
+          const merged = [...prev.filter((c) => c.playlistId !== id), ...entry.channels];
+          setPlaylists((pls) => {
+            const exists = pls.some((p) => p.id === id);
+            const nextPls = exists ? pls : [entry.playlist, ...pls];
+            return recomputePlaylistCounts(nextPls, merged);
+          });
+          return merged;
+        });
+      }
+    },
+    [deletedPlaylists, incDeletedPlaylists]
+  );
+
+  const permanentlyDeletePlaylist = useCallback((scope: PlaylistScope, id: string) => {
     if (scope === 'incognito') {
-      setIncPlaylists((prev) => prev.filter((p) => p.id !== id));
-      setIncChannels((prev) => prev.filter((c) => c.playlistId !== id));
+      setIncDeletedPlaylists((prev) => prev.filter((e) => e.playlist.id !== id));
     } else {
-      setPlaylists((prev) => prev.filter((p) => p.id !== id));
-      setChannels((prev) => prev.filter((c) => c.playlistId !== id));
+      setDeletedPlaylists((prev) => prev.filter((e) => e.playlist.id !== id));
     }
+  }, []);
+
+  const recordChannelFailure = useCallback((scope: PlaylistScope, channelId: string) => {
+    if (!channelId) return;
+    const setter = scope === 'incognito' ? setIncChannelFailureStats : setChannelFailureStats;
+    const now = Date.now();
+    setter((prev) => ({
+      ...prev,
+      [channelId]: {
+        count: (prev[channelId]?.count ?? 0) + 1,
+        lastFailedAt: now,
+      },
+    }));
+  }, []);
+
+  const resetChannelFailure = useCallback((scope: PlaylistScope, channelId: string) => {
+    const setter = scope === 'incognito' ? setIncChannelFailureStats : setChannelFailureStats;
+    setter((prev) => {
+      if (!(channelId in prev)) return prev;
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
   }, []);
 
   const retestSingleChannel = useCallback(async (scope: PlaylistScope, channel: IptvChannel) => {
@@ -1569,7 +1721,7 @@ export function useIptvStore() {
   const recordWatch = useCallback((scope: PlaylistScope, channelId: string) => {
     const setRecent = scope === 'incognito' ? setIncRecentIds : setRecentIds;
     const setCounts = scope === 'incognito' ? setIncWatchCounts : setWatchCounts;
-    setRecent((prev) => [channelId, ...prev.filter((id) => id !== channelId)].slice(0, MAX_RECENT_DISPLAY));
+    setRecent((prev) => [channelId, ...prev.filter((id) => id !== channelId)].slice(0, MAX_RECENT_HISTORY));
     setCounts((prev) => ({ ...prev, [channelId]: (prev[channelId] ?? 0) + 1 }));
   }, []);
 
@@ -1984,25 +2136,37 @@ export function useIptvStore() {
     [channels]
   );
   const hiddenChannels = useMemo(() => {
+    const byId = new Map<string, IptvChannel>();
+    for (const [id, snap] of Object.entries(hiddenSnapshots)) {
+      byId.set(id, snap);
+    }
+    for (const ch of channels) {
+      if (hiddenSet.has(ch.id) || hiddenStreamUrlSet.has(normalizeStreamUrl(ch.streamUrl))) {
+        byId.set(ch.id, ch);
+      }
+    }
     const out: IptvChannel[] = [];
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
-    for (const ch of channels) {
-      if (hiddenSet.has(ch.id) || hiddenStreamUrlSet.has(normalizeStreamUrl(ch.streamUrl))) {
-        seenIds.add(ch.id);
-        if (ch.streamUrl) seenUrls.add(normalizeStreamUrl(ch.streamUrl));
-        out.push(ch);
-      }
-    }
+    // Strictly preserve hiddenIds order (most recently hidden first!)
     for (const id of hiddenIds) {
       if (seenIds.has(id)) continue;
-      const snap = hiddenSnapshots[id];
-      if (snap) {
-        const norm = snap.streamUrl ? normalizeStreamUrl(snap.streamUrl) : '';
+      const ch = byId.get(id);
+      if (!ch) continue;
+      const norm = ch.streamUrl ? normalizeStreamUrl(ch.streamUrl) : '';
+      if (norm && seenUrls.has(norm)) continue;
+      seenIds.add(id);
+      if (norm) seenUrls.add(norm);
+      out.push(ch);
+    }
+    for (const ch of channels) {
+      if (seenIds.has(ch.id)) continue;
+      const norm = ch.streamUrl ? normalizeStreamUrl(ch.streamUrl) : '';
+      if (hiddenSet.has(ch.id) || (norm && hiddenStreamUrlSet.has(norm))) {
         if (norm && seenUrls.has(norm)) continue;
-        seenIds.add(id);
+        seenIds.add(ch.id);
         if (norm) seenUrls.add(norm);
-        out.push(snap);
+        out.push(ch);
       }
     }
     return out;
@@ -2053,25 +2217,36 @@ export function useIptvStore() {
     [incChannels, incHiddenSet, incHiddenStreamUrlSet]
   );
   const incHiddenChannels = useMemo(() => {
+    const byId = new Map<string, IptvChannel>();
+    for (const [id, snap] of Object.entries(incHiddenSnapshots)) {
+      byId.set(id, snap);
+    }
+    for (const ch of incChannels) {
+      if (incHiddenSet.has(ch.id) || incHiddenStreamUrlSet.has(normalizeStreamUrl(ch.streamUrl))) {
+        byId.set(ch.id, ch);
+      }
+    }
     const out: IptvChannel[] = [];
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
-    for (const ch of incChannels) {
-      if (incHiddenSet.has(ch.id) || incHiddenStreamUrlSet.has(normalizeStreamUrl(ch.streamUrl))) {
-        seenIds.add(ch.id);
-        if (ch.streamUrl) seenUrls.add(normalizeStreamUrl(ch.streamUrl));
-        out.push(ch);
-      }
-    }
     for (const id of incHiddenIds) {
       if (seenIds.has(id)) continue;
-      const snap = incHiddenSnapshots[id];
-      if (snap) {
-        const norm = snap.streamUrl ? normalizeStreamUrl(snap.streamUrl) : '';
+      const ch = byId.get(id);
+      if (!ch) continue;
+      const norm = ch.streamUrl ? normalizeStreamUrl(ch.streamUrl) : '';
+      if (norm && seenUrls.has(norm)) continue;
+      seenIds.add(id);
+      if (norm) seenUrls.add(norm);
+      out.push(ch);
+    }
+    for (const ch of incChannels) {
+      if (seenIds.has(ch.id)) continue;
+      const norm = ch.streamUrl ? normalizeStreamUrl(ch.streamUrl) : '';
+      if (incHiddenSet.has(ch.id) || (norm && incHiddenStreamUrlSet.has(norm))) {
         if (norm && seenUrls.has(norm)) continue;
-        seenIds.add(id);
+        seenIds.add(ch.id);
         if (norm) seenUrls.add(norm);
-        out.push(snap);
+        out.push(ch);
       }
     }
     return out;
@@ -2166,6 +2341,8 @@ export function useIptvStore() {
             showHomeFrequent,
             showHomeRecent,
             showHomeCategories,
+            recentWatchLimit,
+            frequentWatchLimit,
             customBrandRowsEnabled,
             errorSkipSeconds,
             showSkipNowButton,
@@ -2236,6 +2413,8 @@ export function useIptvStore() {
       selectedLanguages,
       serverTimeoutSeconds,
       showHomeCategories,
+      recentWatchLimit,
+      frequentWatchLimit,
       showHomeFavorites,
       showHomeFrequent,
       showHomeRecent,
@@ -2513,7 +2692,7 @@ export function useIptvStore() {
         if (Array.isArray(parsed.recentIds)) {
           const validRecent = parsed.recentIds
             .filter((x): x is string => typeof x === 'string' && x.length > 0)
-            .slice(0, MAX_RECENT_DISPLAY);
+            .slice(0, MAX_RECENT_HISTORY);
           setRecentIds(validRecent);
         }
         if (parsed.watchCounts && typeof parsed.watchCounts === 'object') {
@@ -2669,6 +2848,12 @@ export function useIptvStore() {
           }
           if (typeof rawSettings.showHomeCategories === 'boolean') {
             setShowHomeCategories(rawSettings.showHomeCategories);
+          }
+          if (typeof rawSettings.recentWatchLimit === 'number') {
+            setRecentWatchLimit(rawSettings.recentWatchLimit);
+          }
+          if (typeof rawSettings.frequentWatchLimit === 'number') {
+            setFrequentWatchLimit(rawSettings.frequentWatchLimit);
           }
           if (typeof rawSettings.customBrandRowsEnabled === 'boolean') {
             setCustomBrandRowsEnabled(rawSettings.customBrandRowsEnabled);
@@ -2845,6 +3030,14 @@ export function useIptvStore() {
     setShowHomeRecent,
     showHomeCategories,
     setShowHomeCategories,
+    recentWatchLimit,
+    setRecentWatchLimit,
+    frequentWatchLimit,
+    setFrequentWatchLimit,
+    channelFailureStats,
+    incChannelFailureStats,
+    deletedPlaylists,
+    incDeletedPlaylists,
     customBrandRowsEnabled,
     setCustomBrandRowsEnabled,
     disabledBrandGroups,
@@ -2898,6 +3091,10 @@ export function useIptvStore() {
     addPlaylistFiles,
     updatePlaylist,
     deletePlaylist,
+    restoreDeletedPlaylist,
+    permanentlyDeletePlaylist,
+    recordChannelFailure,
+    resetChannelFailure,
     retestSingleChannel,
     toggleFavorite,
     recordWatch,

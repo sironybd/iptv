@@ -107,6 +107,17 @@ data class ParsedM3uResult(
     val epgUrls: List<String>
 )
 
+data class DeletedPlaylistEntry(
+    val playlist: IptvPlaylist,
+    val channels: List<IptvChannel> = emptyList(),
+    val deletedAt: Long = System.currentTimeMillis()
+)
+
+data class ChannelFailureStat(
+    val count: Int = 0,
+    val lastFailedAt: Long = 0L
+)
+
 fun isSafeHttpUrl(raw: String?): Boolean {
     if (raw.isNullOrBlank()) return false
     val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return false

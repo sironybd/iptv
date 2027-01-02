@@ -7,12 +7,25 @@ import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +55,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -472,6 +486,7 @@ fun IptvPlayerScreen(
     incognito: Boolean,
     onToggleFavorite: (String) -> Unit,
     onHideChannel: (String) -> Unit,
+    onRecordChannelFailure: (String) -> Unit = {},
     onChannelChanged: (IptvChannel) -> Unit,
     onClose: () -> Unit
 ) {
@@ -479,6 +494,10 @@ fun IptvPlayerScreen(
     val scope = rememberCoroutineScope()
     var currentChannel by remember(initialChannel.id) { mutableStateOf(initialChannel) }
     var downStep by remember { mutableIntStateOf(0) } // 0=hidden, 1=menu, 2..4=configured strips
+    var lastVisibleStep by remember { mutableIntStateOf(1) }
+    SideEffect {
+        if (downStep > 0) lastVisibleStep = downStep
+    }
     var browseStripIdx by remember { mutableIntStateOf(0) }
     var syncPanelOpen by remember { mutableStateOf(false) }
     var resPanelOpen by remember { mutableStateOf(false) }
@@ -526,7 +545,15 @@ fun IptvPlayerScreen(
     val serverPanelFocus = remember { FocusRequester() }
     val errorRetryFocus = remember { FocusRequester() }
     var rootLostFocusTick by remember { mutableIntStateOf(0) }
-    val stripRowState = rememberLazyListState()
+    val step2RowState = rememberLazyListState()
+    val step3RowState = rememberLazyListState()
+    val step4RowState = rememberLazyListState()
+    val stripRowState = when (downStep) {
+        2 -> step2RowState
+        3 -> step3RowState
+        4 -> step4RowState
+        else -> step2RowState
+    }
     var lastScrolledStripKey by remember { mutableStateOf("") }
     var lastScrolledStripIdx by remember { mutableIntStateOf(-1) }
 
@@ -1978,7 +2005,7 @@ fun IptvPlayerScreen(
         } else {
             orderedByCategory.firstOrNull { it.id != hiddenId }
         }
-        onHideChannel(hiddenId)
+        // Jump to next channel immediately before persisting the hide update in the background
         if (nextCandidate != null) {
             if (multiViewMode == 2) {
                 switchToChannel(nextCandidate, keepStep = downStep, showToastIfHidden = false, updateTapeFromJump = true)
@@ -1988,6 +2015,7 @@ fun IptvPlayerScreen(
         } else {
             onClose()
         }
+        onHideChannel(hiddenId)
     }
 
     LaunchedEffect(initialChannel.id) {
@@ -2025,6 +2053,7 @@ fun IptvPlayerScreen(
             return
         }
         failedSweepIds.add(currentChannel.id)
+        onRecordChannelFailure(currentChannel.id)
         val maxSweep = (orderedByCategory.size - 1).coerceIn(0, 12)
         val ctx = resolveErrorContext()
         var chosenNext: Triple<IptvChannel, String, Boolean>? = null
@@ -2352,6 +2381,7 @@ fun IptvPlayerScreen(
                                     if (activeServerIdx + 1 < servers.size) {
                                         handleActiveStreamFailure("Unstable playback on Server ${activeServerIdx + 1}.")
                                     } else {
+                                        onRecordChannelFailure(currentChannel.id)
                                         val ctx = resolveErrorContext()
                                         val nextInfo = getNextInMode(currentChannel, lastSwitchDir, ctx.first, ctx.second)
                                         if (nextInfo != null) {
@@ -2831,35 +2861,57 @@ fun IptvPlayerScreen(
         }
 
         // Identical floating transparent 4-step bottom overlay across 1-Screen and 2-Screen
-        if (downStep > 0) {
-            val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
-            val screenPrefix = if (multiViewMode > 1) "Screen ${focusedSlot + 1} · " else ""
-            val menuDisplayChannel = if (multiViewMode > 1) {
-                multiViewSlots.getOrNull(focusedSlot) ?: currentChannel
+        val renderStep = if (downStep > 0) downStep else lastVisibleStep
+        val renderMode = modeForStep(renderStep)
+        val hintAlpha = remoteHintsOpacity.coerceIn(10, 100) / 100f
+        val screenPrefix = if (multiViewMode > 1) "Screen ${focusedSlot + 1} · " else ""
+        val menuDisplayChannel = if (multiViewMode > 1) {
+            multiViewSlots.getOrNull(focusedSlot) ?: currentChannel
+        } else {
+            currentChannel
+        }
+        val menuDisplayCategory = CatalogData.effectiveCategory(menuDisplayChannel, displayCategoryMap, brandByChannelId)
+        val menuDisplayEpg = CatalogData.findEpgSnapshot(menuDisplayChannel, epgMap)
+        val menuDisplayFav = favoriteIds.contains(menuDisplayChannel.id)
+        val menuDisplayPlaying = if (multiViewMode > 1) {
+            !pausedSlots.getOrElse(focusedSlot) { false }
+        } else {
+            isPlaying
+        }
+        val menuDisplaySyncMs = (syncOffsets[menuDisplayChannel.id] ?: 0).coerceIn(-2000, 2000)
+        val step1Meta = screenPrefix + "${menuDisplayChannel.playlistName} · $menuDisplayCategory" +
+            if (menuDisplayEpg != null) {
+                " · ${menuDisplayEpg.now.title} (${CatalogData.formatTimeRange(menuDisplayEpg.now.startMs, menuDisplayEpg.now.stopMs)})"
             } else {
-                currentChannel
+                ""
             }
-            val menuDisplayCategory = CatalogData.effectiveCategory(menuDisplayChannel, displayCategoryMap, brandByChannelId)
-            val menuDisplayEpg = CatalogData.findEpgSnapshot(menuDisplayChannel, epgMap)
-            val menuDisplayFav = favoriteIds.contains(menuDisplayChannel.id)
-            val menuDisplayPlaying = if (multiViewMode > 1) {
-                !pausedSlots.getOrElse(focusedSlot) { false }
+        val step1Hint = if (menuDisplayEpg == null && showRemoteHints) {
+            " · Up: hide · Down: ${modeTitle(modeForStep(2))}"
+        } else null
+        val menuDisplayServers = serversFor(menuDisplayChannel)
+        val displayServerIdx = if (multiViewMode == 1) {
+            activeServerIdx.coerceIn(0, (menuDisplayServers.size - 1).coerceAtLeast(0))
+        } else 0
+
+        fun buildStripDataForStep(stepNum: Int): PlayerStepStripData {
+            val mode = modeForStep(stepNum)
+            val raw = when (mode) {
+                "recent" -> if (recentStripChannels.isNotEmpty()) recentStripChannels else listOf(currentChannel)
+                "frequent" -> if (frequentStripChannels.isNotEmpty()) frequentStripChannels else listOf(currentChannel)
+                "favorite" -> if (favoriteStripChannels.isNotEmpty()) favoriteStripChannels else listOf(currentChannel)
+                "category" -> if (categoryChannels.isNotEmpty()) categoryChannels else listOf(currentChannel)
+                "all" -> if (orderedByCategory.isNotEmpty()) orderedByCategory else listOf(currentChannel)
+                else -> emptyList()
+            }
+            val channels = raw.distinctBy { it.id }
+            val activeIdx = if (mode == "recent") {
+                activeRecentIdx.coerceIn(0, (channels.size - 1).coerceAtLeast(0))
             } else {
-                isPlaying
+                channels.indexOfFirst { it.id == currentChannel.id }.coerceAtLeast(0)
             }
-            val menuDisplaySyncMs = (syncOffsets[menuDisplayChannel.id] ?: 0).coerceIn(-2000, 2000)
-
-            val step1Meta = screenPrefix + "${menuDisplayChannel.playlistName} · $menuDisplayCategory" +
-                if (menuDisplayEpg != null) {
-                    " · ${menuDisplayEpg.now.title} (${CatalogData.formatTimeRange(menuDisplayEpg.now.startMs, menuDisplayEpg.now.stopMs)})"
-                } else {
-                    ""
-                }
-            val step1Hint = if (menuDisplayEpg == null && showRemoteHints) {
-                " · Up: hide · Down: ${modeTitle(modeForStep(2))}"
-            } else null
-
-            val stripTitle = screenPrefix + when (activeMode) {
+            val cursorIdx = (if (isConfirmStripNav) browseStripIdx else activeIdx)
+                .coerceIn(0, (channels.size - 1).coerceAtLeast(0))
+            val title = screenPrefix + when (mode) {
                 "recent" -> "Recent Channels"
                 "frequent" -> "Most Frequently Watched"
                 "favorite" -> "Favorite Channels"
@@ -2867,30 +2919,59 @@ fun IptvPlayerScreen(
                 "all" -> "All Channels · $currentEffectiveCategory (${inCategoryIdx + 1}/${currentCategoryChannels.size.coerceAtLeast(1)})"
                 else -> ""
             }
-            val stripMeta = if (isConfirmStripNav) {
-                "${cursorStripIdx + 1}/${activeStripChannels.size}"
+            val meta = if (isConfirmStripNav) {
+                "${cursorIdx + 1}/${channels.size}"
             } else {
-                "${activeStripIdx + 1}/${activeStripChannels.size}"
+                "${activeIdx + 1}/${channels.size}"
             }
-            val stripHint = if (showRemoteHints) {
+            val hint = if (showRemoteHints) {
                 if (isConfirmStripNav) {
                     " · ← / → move · OK to play"
                 } else {
-                    when (activeMode) {
+                    when (mode) {
                         "recent" -> " · ← prev · → next"
                         "category" -> " · ${if (categoryNames.size > 1) "← prev cat · → next cat" else "← prev · → next"}"
                         else -> " · ← / → switch"
                     }
                 }
             } else null
+            return PlayerStepStripData(
+                mode = mode,
+                title = title,
+                meta = meta,
+                hint = hint,
+                channels = channels,
+                activeStripIdx = activeIdx,
+                highlightedStripIdx = if (isConfirmStripNav) cursorIdx else -1,
+                rowState = when (stepNum) {
+                    2 -> step2RowState
+                    3 -> step3RowState
+                    4 -> step4RowState
+                    else -> step2RowState
+                }
+            )
+        }
 
-            val menuDisplayServers = serversFor(menuDisplayChannel)
-            val displayServerIdx = if (multiViewMode == 1) {
-                activeServerIdx.coerceIn(0, (menuDisplayServers.size - 1).coerceAtLeast(0))
-            } else 0
+        val currentRenderStrip = buildStripDataForStep(renderStep)
 
+        AnimatedVisibility(
+            visible = downStep > 0,
+            modifier = Modifier.align(Alignment.BottomStart),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = PLAYER_MENU_ANIM_MS, easing = PlayerMenuEasing),
+                initialOffsetY = { fullHeight -> (fullHeight * 0.32f).toInt().coerceAtLeast(24) }
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = PLAYER_MENU_ANIM_MS, easing = PlayerMenuEasing)
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = PLAYER_MENU_ANIM_MS, easing = PlayerMenuEasing),
+                targetOffsetY = { fullHeight -> (fullHeight * 0.32f).toInt().coerceAtLeast(24) }
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = PLAYER_MENU_ANIM_MS, easing = PlayerMenuEasing)
+            )
+        ) {
             PlayerBottomOverlay(
-                downStep = downStep,
+                downStep = renderStep,
                 syncPanelOpen = syncPanelOpen,
                 resPanelOpen = resPanelOpen,
                 serverPanelOpen = serverPanelOpen,
@@ -2910,22 +2991,23 @@ fun IptvPlayerScreen(
                 epgProgress = menuDisplayEpg?.progressFraction,
                 step1Meta = step1Meta,
                 step1Hint = step1Hint,
-                activeMode = activeMode,
-                stripTitle = stripTitle,
-                stripMeta = stripMeta,
-                stripHint = stripHint,
+                activeMode = renderMode,
+                stripTitle = currentRenderStrip.title,
+                stripMeta = currentRenderStrip.meta,
+                stripHint = currentRenderStrip.hint,
                 showRemoteHints = showRemoteHints,
                 remoteHintsAlpha = hintAlpha,
-                stripChannels = activeStripChannels,
-                activeStripIdx = activeStripIdx,
-                highlightedStripIdx = if (isConfirmStripNav) cursorStripIdx else -1,
-                activeStripLastIndex = activeStripChannels.lastIndex,
+                stripChannels = currentRenderStrip.channels,
+                activeStripIdx = currentRenderStrip.activeStripIdx,
+                highlightedStripIdx = currentRenderStrip.highlightedStripIdx,
+                activeStripLastIndex = currentRenderStrip.channels.lastIndex,
                 watchCounts = watchCounts,
                 favoriteIds = favoriteIds,
                 epgMap = epgMap,
                 displayCategoryMap = displayCategoryMap,
                 brandByChannelId = brandByChannelId,
-                stripRowState = stripRowState,
+                stripRowState = currentRenderStrip.rowState,
+                resolveStepStrip = { stepNum -> buildStripDataForStep(stepNum) },
                 safeStep2Mode = safeStep2Mode,
                 safeStep3Mode = safeStep3Mode,
                 safeStep4Mode = safeStep4Mode,
@@ -3125,8 +3207,7 @@ fun IptvPlayerScreen(
                 onSelectStep = { stepNum ->
                     transitionStep(stepNum)
                     interactionTick++
-                },
-                modifier = Modifier.align(Alignment.BottomStart)
+                }
             )
         }
     }
@@ -3341,6 +3422,21 @@ private fun PlayerErrorOverlay(
     }
 }
 
+private const val PLAYER_MENU_ANIM_MS = 280
+private const val PLAYER_SUBPANEL_ANIM_MS = 200
+private val PlayerMenuEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private data class PlayerStepStripData(
+    val mode: String,
+    val title: String,
+    val meta: String,
+    val hint: String?,
+    val channels: List<IptvChannel>,
+    val activeStripIdx: Int,
+    val highlightedStripIdx: Int,
+    val rowState: androidx.compose.foundation.lazy.LazyListState
+)
+
 @Composable
 private fun PlayerBottomOverlay(
     downStep: Int,
@@ -3379,6 +3475,7 @@ private fun PlayerBottomOverlay(
     displayCategoryMap: Map<String, String>,
     brandByChannelId: Map<String, String>,
     stripRowState: androidx.compose.foundation.lazy.LazyListState,
+    resolveStepStrip: (Int) -> PlayerStepStripData,
     safeStep2Mode: String,
     safeStep3Mode: String,
     safeStep4Mode: String,
@@ -3420,91 +3517,153 @@ private fun PlayerBottomOverlay(
                 .padding(horizontal = 24.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (downStep == 1) {
-                if (syncPanelOpen) {
-                    PlayerSyncPanel(
-                        channelName = currentChannel.name,
-                        currentSyncMs = currentSyncMs,
-                        syncStatusMsg = syncStatusMsg,
-                        showRemoteHints = showRemoteHints,
-                        remoteHintsAlpha = remoteHintsAlpha,
-                        accent = accent,
-                        syncAutoFocus = syncAutoFocus,
-                        onAutoSyncReset = onAutoSyncReset,
-                        onAdjustSync = onAdjustSync,
-                        onResetSync = onResetSync,
-                        onDone = onDoneSync
+            AnimatedContent(
+                targetState = downStep,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
+                        durationMillis = PLAYER_MENU_ANIM_MS,
+                        easing = PlayerMenuEasing
                     )
-                } else if (resPanelOpen) {
-                    PlayerResolutionPanel(
-                        currentMode = playbackResolutionMode,
-                        accent = accent,
-                        firstFocus = resPanelFocus,
-                        onSelectMode = onSelectResolutionMode,
-                        onDone = onDoneRes
+                    val fadeSpec = tween<Float>(
+                        durationMillis = PLAYER_MENU_ANIM_MS,
+                        easing = PlayerMenuEasing
                     )
-                } else if (serverPanelOpen && currentServers.size > 1) {
-                    PlayerServerPanel(
-                        channelName = currentChannel.name,
-                        servers = currentServers,
-                        activeServerIdx = activeServerIdx,
-                        accent = accent,
-                        firstFocus = serverPanelFocus,
-                        onSelectServer = onSelectServer,
-                        onDone = onDoneServer
+                    (fadeIn(animationSpec = fadeSpec) + slideInVertically(
+                        animationSpec = slideSpec,
+                        initialOffsetY = { h ->
+                            val offset = (h * 0.18f).toInt().coerceIn(10, 32)
+                            if (forward) offset else -offset
+                        }
+                    )) togetherWith (fadeOut(animationSpec = fadeSpec) + slideOutVertically(
+                        animationSpec = slideSpec,
+                        targetOffsetY = { h ->
+                            val offset = (h * 0.14f).toInt().coerceIn(8, 24)
+                            if (forward) -offset else offset
+                        }
+                    )) using SizeTransform(
+                        clip = false,
+                        sizeAnimationSpec = { _, _ ->
+                            tween(durationMillis = PLAYER_MENU_ANIM_MS, easing = PlayerMenuEasing)
+                        }
                     )
+                },
+                label = "player_step_content"
+            ) { targetStep ->
+                if (targetStep == 1) {
+                    val activeSubPanel = when {
+                        syncPanelOpen -> "sync"
+                        resPanelOpen -> "res"
+                        serverPanelOpen && currentServers.size > 1 -> "server"
+                        else -> "none"
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = activeSubPanel,
+                            transitionSpec = {
+                                val fadeSpec = tween<Float>(
+                                    durationMillis = PLAYER_SUBPANEL_ANIM_MS,
+                                    easing = PlayerMenuEasing
+                                )
+                                val sizeSpec = tween<androidx.compose.ui.unit.IntSize>(
+                                    durationMillis = PLAYER_SUBPANEL_ANIM_MS,
+                                    easing = PlayerMenuEasing
+                                )
+                                (fadeIn(fadeSpec) + expandVertically(sizeSpec)) togetherWith
+                                    (fadeOut(fadeSpec) + shrinkVertically(sizeSpec))
+                            },
+                            label = "player_step1_subpanel"
+                        ) { panel ->
+                            when (panel) {
+                                "sync" -> PlayerSyncPanel(
+                                    channelName = currentChannel.name,
+                                    currentSyncMs = currentSyncMs,
+                                    syncStatusMsg = syncStatusMsg,
+                                    showRemoteHints = showRemoteHints,
+                                    remoteHintsAlpha = remoteHintsAlpha,
+                                    accent = accent,
+                                    syncAutoFocus = syncAutoFocus,
+                                    onAutoSyncReset = onAutoSyncReset,
+                                    onAdjustSync = onAdjustSync,
+                                    onResetSync = onResetSync,
+                                    onDone = onDoneSync
+                                )
+                                "res" -> PlayerResolutionPanel(
+                                    currentMode = playbackResolutionMode,
+                                    accent = accent,
+                                    firstFocus = resPanelFocus,
+                                    onSelectMode = onSelectResolutionMode,
+                                    onDone = onDoneRes
+                                )
+                                "server" -> PlayerServerPanel(
+                                    channelName = currentChannel.name,
+                                    servers = currentServers,
+                                    activeServerIdx = activeServerIdx,
+                                    accent = accent,
+                                    firstFocus = serverPanelFocus,
+                                    onSelectServer = onSelectServer,
+                                    onDone = onDoneServer
+                                )
+                                else -> Box(modifier = Modifier.fillMaxWidth().height(0.dp))
+                            }
+                        }
+
+                        PlayerStep1MenuBar(
+                            channelName = currentChannel.name,
+                            metaText = step1Meta,
+                            hintText = step1Hint,
+                            remoteHintsAlpha = remoteHintsAlpha,
+                            isPlaying = isPlaying,
+                            isFav = isFav,
+                            multiViewMode = multiViewMode,
+                            syncPanelOpen = syncPanelOpen,
+                            resPanelOpen = resPanelOpen,
+                            serverPanelOpen = serverPanelOpen,
+                            playbackResolutionMode = playbackResolutionMode,
+                            serversCount = if (multiViewMode == 1) currentServers.size else 1,
+                            activeServerIdx = activeServerIdx,
+                            currentSyncMs = currentSyncMs,
+                            epgProgress = epgProgress,
+                            accent = accent,
+                            firstControlFocus = firstControlFocus,
+                            onTogglePlay = onTogglePlay,
+                            onToggleDualScreen = onToggleDualScreen,
+                            onToggleSyncPanel = onToggleSyncPanel,
+                            onToggleResPanel = onToggleResPanel,
+                            onToggleServerPanel = onToggleServerPanel,
+                            onToggleFavorite = onToggleFavorite,
+                            onHideChannel = onHideChannel,
+                            onClose = onClose
+                        )
+                    }
+                } else if (targetStep >= 2) {
+                    val stepStrip = resolveStepStrip(targetStep)
+                    if (stepStrip.mode != "none") {
+                        PlayerDynamicStripSection(
+                            title = stepStrip.title,
+                            meta = stepStrip.meta,
+                            hint = stepStrip.hint,
+                            remoteHintsAlpha = remoteHintsAlpha,
+                            stripChannels = stepStrip.channels,
+                            activeStripIdx = stepStrip.activeStripIdx,
+                            highlightedStripIdx = stepStrip.highlightedStripIdx,
+                            activeStripLastIndex = stepStrip.channels.lastIndex,
+                            activeMode = stepStrip.mode,
+                            currentChannelId = currentChannel.id,
+                            watchCounts = watchCounts,
+                            favoriteIds = favoriteIds,
+                            epgMap = epgMap,
+                            displayCategoryMap = displayCategoryMap,
+                            brandByChannelId = brandByChannelId,
+                            stripRowState = stepStrip.rowState,
+                            accent = accent,
+                            onSelectChannel = onSelectStripChannel
+                        )
+                    }
                 }
-
-                PlayerStep1MenuBar(
-                    channelName = currentChannel.name,
-                    metaText = step1Meta,
-                    hintText = step1Hint,
-                    remoteHintsAlpha = remoteHintsAlpha,
-                    isPlaying = isPlaying,
-                    isFav = isFav,
-                    multiViewMode = multiViewMode,
-                    syncPanelOpen = syncPanelOpen,
-                    resPanelOpen = resPanelOpen,
-                    serverPanelOpen = serverPanelOpen,
-                    playbackResolutionMode = playbackResolutionMode,
-                    serversCount = if (multiViewMode == 1) currentServers.size else 1,
-                    activeServerIdx = activeServerIdx,
-                    currentSyncMs = currentSyncMs,
-                    epgProgress = epgProgress,
-                    accent = accent,
-                    firstControlFocus = firstControlFocus,
-                    onTogglePlay = onTogglePlay,
-                    onToggleDualScreen = onToggleDualScreen,
-                    onToggleSyncPanel = onToggleSyncPanel,
-                    onToggleResPanel = onToggleResPanel,
-                    onToggleServerPanel = onToggleServerPanel,
-                    onToggleFavorite = onToggleFavorite,
-                    onHideChannel = onHideChannel,
-                    onClose = onClose
-                )
-            }
-
-            if (downStep >= 2 && activeMode != "none") {
-                PlayerDynamicStripSection(
-                    title = stripTitle,
-                    meta = stripMeta,
-                    hint = stripHint,
-                    remoteHintsAlpha = remoteHintsAlpha,
-                    stripChannels = stripChannels,
-                    activeStripIdx = activeStripIdx,
-                    highlightedStripIdx = highlightedStripIdx,
-                    activeStripLastIndex = activeStripLastIndex,
-                    activeMode = activeMode,
-                    currentChannelId = currentChannel.id,
-                    watchCounts = watchCounts,
-                    favoriteIds = favoriteIds,
-                    epgMap = epgMap,
-                    displayCategoryMap = displayCategoryMap,
-                    brandByChannelId = brandByChannelId,
-                    stripRowState = stripRowState,
-                    accent = accent,
-                    onSelectChannel = onSelectStripChannel
-                )
             }
 
             PlayerStepIndicatorBar(
@@ -4025,15 +4184,30 @@ private fun StepIndicatorDot(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        val dotSize by animateDpAsState(
+            targetValue = if (active) 7.dp else 5.dp,
+            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+            label = "step_dot_size"
+        )
+        val dotColor by animateColorAsState(
+            targetValue = if (active) accent else Color.White.copy(alpha = 0.28f),
+            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+            label = "step_dot_color"
+        )
+        val labelColor by animateColorAsState(
+            targetValue = if (active) Color.White else CinemaMuted,
+            animationSpec = tween(durationMillis = 220, easing = PlayerMenuEasing),
+            label = "step_label_color"
+        )
         Box(
             modifier = Modifier
-                .size(if (active) 7.dp else 5.dp)
+                .size(dotSize)
                 .clip(CircleShape)
-                .background(if (active) accent else Color.White.copy(alpha = 0.28f))
+                .background(dotColor)
         )
         Text(
             text = label,
-            color = if (active) Color.White else CinemaMuted,
+            color = labelColor,
             fontSize = 10.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
         )

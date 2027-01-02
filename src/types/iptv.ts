@@ -102,3 +102,15 @@ export type NavSection =
   | 'search'
   | 'incognito'
   | 'settings';
+
+export interface DeletedPlaylistEntry {
+  playlist: IptvPlaylist;
+  channels: IptvChannel[];
+  deletedAt: number;
+}
+
+export interface ChannelFailureStat {
+  count: number;
+  lastFailedAt: number;
+}
+
